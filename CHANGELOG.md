@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [3.2.0] - 2026-11-28
+
+Minor release: wire Zenoh runs on zenoh-pico 1.10.2 on every platform, with the fixes and the behaviour changes that the 3.2.0-rc.1 and 3.2.0-rc.2 entries below list; read the "3.1 → 3.2" section of [`MIGRATION.md`](MIGRATION.md) before moving from 3.1. No public declaration changes. The code is 3.2.0-rc.2 plus the documentation and the fixes below. The release carries the four xcframeworks of 3.2.0-rc.1 unchanged, because nothing they are built from changed; `Package.swift` keeps `CZenohPico` on the 3.2.0-rc.1 assets and the other three binary targets on the 2.3.0 assets. Conduit, built against 3.2.0-rc.2, was checked on an iPhone against a ROS 2 Jazzy host over `rmw_zenohd`: its sensor topics, the reconnect after the phone's Wi-Fi was turned off and on again, driving a mobile robot and an arm, and a latched map.
+
 ### Documentation
 
 - MIGRATION.md has a "3.1 → 3.2" section and a 3.1.x → 3.2.0 row in its table: what the move to zenoh-pico 1.10.2 changes for callers of wire Zenoh, what `ROS2ActionServer` does with finished goals, and what is fixed without a change in calling code. It says more than the 3.2.0-rc.1 entry below in three places:
@@ -18,6 +22,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Fixed
 
 - **A wire Zenoh open no longer waits up to 100 ms for nothing.** After `z_open`, `CZenohBridge` still called `zp_start_read_task` and `zp_start_lease_task`. On zenoh-pico 1.10 `z_open` already starts the session's thread, so the first call starts nothing but waits for the step that thread is running, a read of up to 100 ms, and the second does nothing. Both calls are gone. How often the wait hit depends on timing: measured against `zenohd` on Linux, opening 25 contexts with one publisher each, one after another, while another process subscribed to their topics took 3.2 s on 3.2.0-rc.2 (every open waited), 1.27 s on 3.1.1, and 1.26 s with this fix; without the subscriber, 26 of 700 opens waited. With one context per publisher, as in an app that publishes many topics, the waits added up on every connect. `CZenohBridge` is compiled from source on every platform, so the fix needs no new binary.
+- **RCL over `rmw_zenoh_cpp` on Linux with Swift 6.4.** An executable built with Swift 6.4's default build system aborted in `rcl_init` (`malloc(): corrupted top size`) when the RCL transport loaded `rmw_zenoh_cpp`. That build system links executables with `-rdynamic`, which exported the `z_*` functions of the zenoh-pico inside the executable, and the loader bound the calls of `rmw_zenoh_cpp` and zenoh-c to them. The RCL link flags on Linux now pass `--no-export-dynamic`. Swift 6.3 builds, `rmw_cyclonedds_cpp`, Android and Apple platforms were not affected.
 
 ## [3.2.0-rc.2] - 2026-11-21
 
@@ -26,10 +31,6 @@ Release candidate for 3.2.0 that brings zenoh-pico 1.10.2 to Apple platforms: wi
 ### Changed
 
 - **zenoh-pico 1.10.2 on Apple platforms.** `Package.swift` points the `CZenohPico` `binaryTarget` at the 3.2.0-rc.1 assets, built from the vendored zenoh-pico 1.10.2 with the swift-ros2 patches, so iOS, macOS, Mac Catalyst and visionOS builds link what Linux, Android and Windows compile from source. Everything the 3.2.0-rc.1 entry lists for zenoh-pico 1.10.2 now holds on Apple too: the fixes, a lost session that is closed and freed instead of leaked, and the behaviour that differs from 1.7. The cases that entry marks as staying on Apple until the next binary release are fixed with this: a session lost when a subscription is cancelled while messages for its topic still arrive or when a publisher is closed right after it was created, a `cancel()` that never returns when the `.stream` handler of a TRANSIENT_LOCAL subscription calls it for the publishers' cached samples or for what arrived while they were fetched, and freed memory read when a `.stream` handler cancels another subscription on the same topic. The three Apple caveats leave the `cancel()` documentation. The other binary targets keep the 2.3.0 assets.
-
-### Fixed
-
-- **RCL over `rmw_zenoh_cpp` on Linux with Swift 6.4.** An executable built with Swift 6.4's default build system aborted in `rcl_init` (`malloc(): corrupted top size`) when the RCL transport loaded `rmw_zenoh_cpp`. That build system links executables with `-rdynamic`, which exported the `z_*` functions of the zenoh-pico inside the executable, and the loader bound the calls of `rmw_zenoh_cpp` and zenoh-c to them. The RCL link flags on Linux now pass `--no-export-dynamic`. Swift 6.3 builds, `rmw_cyclonedds_cpp`, Android and Apple platforms were not affected.
 
 ### Internal
 
