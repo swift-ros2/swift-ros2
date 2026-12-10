@@ -12,14 +12,13 @@ import XCTest
 
 /// Wire Zenoh behavior when the router goes away under an open session.
 ///
-/// zenoh-pico does not close a client session whose router is gone: the session
-/// stays open and, without this check, keeps reporting the matching state it saw
-/// last. A publisher without subscribers would report "no subscriber" forever, so
-/// a caller that skips publishing without subscribers would never notice the
-/// loss. These tests kill (or pause) a real router and check that matching turns
-/// unknown (`hasMatchedSubscriptions` reports `true`) and the session reports
-/// unhealthy, and that `topicGraph()` fails within its deadline before the loss is
-/// detected and with `.notConnected` after.
+/// A session whose router is gone must stop reporting the matching state it saw
+/// last: a publisher without subscribers would otherwise report "no subscriber"
+/// forever, and a caller that skips publishing without subscribers would never
+/// notice the loss. These tests kill (or pause) a real router and check that
+/// matching turns unknown (`hasMatchedSubscriptions` reports `true`) and the
+/// session reports unhealthy, and that `topicGraph()` fails within its deadline
+/// before the loss is detected and with `.notConnected` after.
 ///
 /// Requires `ZENOH_ROUTER` (for example `tcp/127.0.0.1:7447`) and
 /// `ZENOH_TEST_ROUTER_CONTAINER`, the name of the Docker container that runs that
@@ -34,23 +33,27 @@ import XCTest
 ///   swift test --filter ZenohLostRouterIntegrationTests
 /// ```
 final class ZenohLostRouterIntegrationTests: XCTestCase {
-    /// A killed router closes the connection, but zenoh-pico does not treat the
-    /// end of the stream as a failure: it notices the loss when the router's
-    /// lease expires without traffic (one to two leases; rmw_zenohd advertises
-    /// 60 s).
+    /// A killed router closes the connection, and the session closes at once.
+    /// zenoh-pico 1.10.2 read the end of the stream as "nothing to read": it spun
+    /// on the socket and noticed the loss only when a keep-alive failed or the
+    /// router's lease expired, seconds later (the swift-ros2 fork closes the
+    /// session on it). Allow 5 s for the container to go.
     func testKilledRouterReportsUnknownMatchingAndAnUnhealthySession() async throws {
-        try await runLostRouterScenario(lose: "kill", restore: "start")
+        try await runLostRouterScenario(lose: "kill", restore: "start", detectedWithin: 5)
     }
 
-    /// A paused router keeps the TCP connection open but stops answering, so
-    /// again only the lease expiry reveals the loss.
+    /// A paused router keeps the TCP connection open and its host still answers
+    /// TCP, so the keepalive succeeds and only the lease expiry reveals the loss
+    /// (one to two leases; rmw_zenohd advertises 60 s).
     func testPausedRouterReportsUnknownMatchingAndAnUnhealthySession() async throws {
-        try await runLostRouterScenario(lose: "pause", restore: "unpause")
+        try await runLostRouterScenario(lose: "pause", restore: "unpause", detectedWithin: nil)
     }
 
     // MARK: - Scenario
 
-    private func runLostRouterScenario(lose: String, restore: String) async throws {
+    /// `detectedWithin` is the most time, in seconds, the session may take to
+    /// report unhealthy after the loss; nil allows the whole `timeout`.
+    private func runLostRouterScenario(lose: String, restore: String, detectedWithin: TimeInterval?) async throws {
         // `Process` (to drive docker) exists only on macOS and Linux, not on
         // iOS or Mac Catalyst.
         #if canImport(SwiftROS2Zenoh) && (os(macOS) || os(Linux))
@@ -117,7 +120,7 @@ final class ZenohLostRouterIntegrationTests: XCTestCase {
             }
             XCTAssertLessThan(ContinuousClock.now - graphStart, .seconds(3))
 
-            // Until the lease expires the session still looks connected.
+            // Until the loss is detected the session still looks connected.
             let matchingUnknownAfter = await waitUntil(timeout: timeout) {
                 rawPlain.matchedSubscriptions == nil && rawLatched.matchedSubscriptions == nil
             }
@@ -127,6 +130,11 @@ final class ZenohLostRouterIntegrationTests: XCTestCase {
                 "[ZenohLostRouter] docker \(lose): matching unknown after "
                     + String(format: "%.1f", matchingUnknownAfter) + " s, unhealthy after "
                     + String(format: "%.1f", unhealthyAfter) + " s")
+            if let detectedWithin {
+                XCTAssertLessThan(
+                    unhealthyAfter, detectedWithin,
+                    "the session took \(unhealthyAfter) s to notice the router's \(lose)")
+            }
 
             // Fail-open public view, and the monitor reports the change.
             XCTAssertTrue(plain.hasMatchedSubscriptions)
