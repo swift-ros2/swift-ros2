@@ -78,6 +78,12 @@ build_slice() {
             # FRAG_MAX_SIZE caps a received message that arrives in fragments;
             # a larger one is dropped. zenoh-pico's CMake default is 4096.
             #
+            # BATCH_UNICAST_SIZE is the largest batch a session sends and
+            # receives over TCP (the router offers 65535). With the default of
+            # 2048 a 1 MB message is about 500 fragments; 16384 cuts the
+            # router's CPU for it to a sixth. A session holds a send and a
+            # receive buffer of this size.
+            #
             # Z_RUNTIME_MAX_TASKS sizes the session's executor. The session
             # itself uses four tasks and every publisher with a heartbeat one,
             # so the default of 64 would allow 60 such publishers per session.
@@ -113,6 +119,7 @@ build_slice() {
                 -DBUILD_TESTING=OFF \
                 -DBUILD_EXAMPLES=OFF \
                 -DFRAG_MAX_SIZE=67108864 \
+                -DBATCH_UNICAST_SIZE=16384 \
                 -DZ_RUNTIME_MAX_TASKS=128 \
                 -DZ_TRANSPORT_CONNECT_TIMEOUT=3000 \
                 -DZ_FEATURE_LINK_TCP=1 \
