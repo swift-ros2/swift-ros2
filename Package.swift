@@ -120,10 +120,11 @@ let canBuildDDS: Bool = {
 }()
 
 let releaseBaseURL = "https://github.com/swift-ros2/swift-ros2/releases/download/2.3.0"
-// CZenohPico comes from a newer release than the other binary targets: 3.2.0-rc.1
-// built it from the swift-ros2 fork of zenoh-pico at 1.10.2, the commit that tag
-// pins in vendor/zenoh-pico. The other xcframeworks are unchanged.
-let zenohPicoReleaseBaseURL = "https://github.com/swift-ros2/swift-ros2/releases/download/3.2.0-rc.1"
+// CZenohPico comes from a newer release than the other binary targets: 3.3.0-rc.1
+// built it from the swift-ros2 fork of zenoh-pico (1.10.2 with the fork's fixes and
+// 16 KB unicast batches), the commit that tag pins in vendor/zenoh-pico. The other
+// xcframeworks are unchanged.
+let zenohPicoReleaseBaseURL = "https://github.com/swift-ros2/swift-ros2/releases/download/3.3.0-rc.1"
 
 // Native-rcl backend. Apple: in the build graph BY DEFAULT — the prebuilt
 // CRos2(.Zenoh) xcframework resolves from the release URL, selected by
@@ -401,7 +402,7 @@ let cZenohPico: Target = {
         return .binaryTarget(
             name: "CZenohPico",
             url: "\(zenohPicoReleaseBaseURL)/CZenohPico.xcframework.zip",
-            checksum: "14e39aa093f7a6a20e65c1bc8404d5afb136544126e8b16acf0277c41ef8e7ce"
+            checksum: "eee679516061f1b5d9ac4f28140b6baa59ce120d53631875e559a4decf60d172"
         )
     }
 }()

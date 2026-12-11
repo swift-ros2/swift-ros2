@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- **Apple builds link `CZenohPico` from the 3.3.0-rc.1 assets.** `Package.swift` points the `CZenohPico` `binaryTarget` at the xcframework that 3.3.0-rc.1 built from `vendor/zenoh-pico` with `Scripts/build-xcframework.sh`, so iOS, macOS, Mac Catalyst and visionOS get what the 3.3.0-rc.1 entry lists: a lost router noticed in seconds and 16 KB batches over TCP (the xcframework's `config.h` sets `Z_BATCH_UNICAST_SIZE` to 16384). `CCycloneDDS`, `CRos2` and `CRos2Zenoh` keep the 2.3.0 assets.
+
 ## [3.3.0-rc.1] - 2026-12-10
 
 Release candidate for 3.3.0, a minor release: wire Zenoh notices a lost router in seconds and sends and receives 16 KB batches over TCP, both from the fork's zenoh-pico (swift-ros2/zenoh-pico#5 and #6, merged into `swift-ros2-main-1.10`). No public declaration changes. The release workflow builds the `CZenohPico` assets from the vendored zenoh-pico for this tag; until `Package.swift` points at them, Apple builds keep the 3.2.0-rc.1 assets and the two entries below reach Linux, Android and Windows only. Until 3.3.0, depend on it with `exact: "3.3.0-rc.1"`; `from: "3.3.0"` resolves only once 3.3.0 is tagged.
