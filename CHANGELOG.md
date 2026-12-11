@@ -7,6 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- **A wire Zenoh session notices a lost router in seconds.** `vendor/zenoh-pico` moves to the fork's `fix/client-closed-link` (swift-ros2/zenoh-pico#5), with two fixes:
+  - A router that dies or is stopped closes the TCP connection, but zenoh-pico's client read took the end of the stream for "nothing to read" and ran again at once: each session spun a core until a keep-alive send or the router's lease gave up, and only then reported the loss. The session now closes at once. Measured on Linux against zenohd with rmw_zenoh's Jazzy configuration: closed after 4.1 s with a core spinning per session before, at once and without the spin after; in `ZenohLostRouterIntegrationTests`, 6.2 s before (the test now asks for less than 5 s).
+  - A link whose peer stops answering (the network is gone, the host is down) failed only with the router's lease, 60 s with rmw_zenohd: the TCP keepalive ran on the system's timing (a first probe after two hours). Every TCP link now probes after 5 s without traffic, every 2 s, gives up after 3 probes, and fails when sent data stays unacknowledged for 10 s. Measured with every packet to and from the router dropped: a publishing session noticed after 11.0 s instead of 100.4 s, one polling the graph after 10.8 s instead of 34.6 s, an idle one after 12.0 s instead of 40.2 s. A router whose process is stopped while its host still answers is still found by the lease.
+
+  `ROS2Context.isConnected` turns false that much sooner, and a publish fails with a recoverable error, so an app's reconnect starts sooner. Linux and Android compile zenoh-pico from `vendor/zenoh-pico` and get both fixes now, Windows the first (its TCP link is not the POSIX one); on Apple platforms they come with the next `CZenohPico` xcframework, which the release workflow builds from this submodule.
+
 ## [3.2.0] - 2026-11-28
 
 Minor release: wire Zenoh runs on zenoh-pico 1.10.2 on every platform, with the fixes and the behaviour changes that the 3.2.0-rc.1 and 3.2.0-rc.2 entries below list; read the "3.1 → 3.2" section of [`MIGRATION.md`](MIGRATION.md) before moving from 3.1. No public declaration changes. The code is 3.2.0-rc.2 plus the documentation and the fixes below. The release carries the four xcframeworks of 3.2.0-rc.1 unchanged, because nothing they are built from changed; `Package.swift` keeps `CZenohPico` on the 3.2.0-rc.1 assets and the other three binary targets on the 2.3.0 assets. Conduit, built against 3.2.0-rc.2, was checked on an iPhone against a ROS 2 Jazzy host over `rmw_zenohd`: its sensor topics, the reconnect after the phone's Wi-Fi was turned off and on again, driving a mobile robot and an arm, and a latched map.
