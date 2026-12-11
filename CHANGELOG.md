@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [3.3.0-rc.2] - 2026-12-10
+
+Release candidate for 3.3.0 that brings the 3.3.0-rc.1 changes to Apple platforms: with this tag `Package.swift` points `CZenohPico` at the assets that 3.3.0-rc.1 built, so every platform notices a lost router in seconds and sends 16 KB batches over TCP. No public declaration changes. The release carries the four xcframeworks of 3.3.0-rc.1 unchanged, because nothing they are built from changed; `Package.swift` keeps the 2.3.0 assets for the other three binary targets. Until 3.3.0, depend on it with `exact: "3.3.0-rc.2"`; `from: "3.3.0"` resolves only once 3.3.0 is tagged.
+
 ### Changed
 
 - **Apple builds link `CZenohPico` from the 3.3.0-rc.1 assets.** `Package.swift` points the `CZenohPico` `binaryTarget` at the xcframework that 3.3.0-rc.1 built from `vendor/zenoh-pico` with `Scripts/build-xcframework.sh`, so iOS, macOS, Mac Catalyst and visionOS get what the 3.3.0-rc.1 entry lists: a lost router noticed in seconds and 16 KB batches over TCP (the xcframework's `config.h` sets `Z_BATCH_UNICAST_SIZE` to 16384). `CCycloneDDS`, `CRos2` and `CRos2Zenoh` keep the 2.3.0 assets.
