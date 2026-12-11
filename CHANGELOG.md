@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [3.3.0-rc.1] - 2026-12-10
+
+Release candidate for 3.3.0, a minor release: wire Zenoh notices a lost router in seconds and sends and receives 16 KB batches over TCP, both from the fork's zenoh-pico (swift-ros2/zenoh-pico#5 and #6, merged into `swift-ros2-main-1.10`). No public declaration changes. The release workflow builds the `CZenohPico` assets from the vendored zenoh-pico for this tag; until `Package.swift` points at them, Apple builds keep the 3.2.0-rc.1 assets and the two entries below reach Linux, Android and Windows only. Until 3.3.0, depend on it with `exact: "3.3.0-rc.1"`; `from: "3.3.0"` resolves only once 3.3.0 is tagged.
+
 ### Changed
 
 - **Wire Zenoh sends and receives 16 KB batches over TCP instead of 2 KB.** `vendor/zenoh-pico` moves to the fork's `feat/unicast-batch-16k` (swift-ros2/zenoh-pico#6), whose `config.h` sets `Z_BATCH_UNICAST_SIZE` to 16384, and `Scripts/build-xcframework.sh` passes `-DBATCH_UNICAST_SIZE=16384` so the xcframework matches it. rmw_zenohd offers 65535, so the session uses 16384. With 2048 a 900 KB message (a point cloud) is about 450 fragments, each framed and sent on its own, and the router re-frames each. Measured on Linux against zenohd with rmw_zenoh's Jazzy configuration, 2 KB → 16 KB, best effort: 900 KB at 30 Hz, the router's CPU 48 → 8 %, latency p50 16.4 → 4.0 ms, the sender's CPU 23 → 10 %; 4 MB at 10 Hz, 53 → 100 % of the messages arrived; 100 KB at 30 Hz, latency p50 2.5 → 1.3 ms; 300 B at 100 Hz unchanged. A session holds a send and a receive buffer of the batch size: 28 KB more per session.
