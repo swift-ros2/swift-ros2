@@ -34,7 +34,8 @@ trap cleanup EXIT
 
 export RMW_IMPLEMENTATION=$rmw ROS_DOMAIN_ID=${ROS2_HOST_DOMAIN_ID:-79}
 export ROS2_HOST_DOMAIN_ID=$ROS_DOMAIN_ID ROS2_HOST_LOCATOR='' ROS2_HOST_REPORT=$work/report.json
-export ROS2_HOST_DISTRO=$ROS_DISTRO ROS2_HOST_LATCHED_BYTES=${ROS2_HOST_LATCHED_BYTES:-20000000}
+# apt's setup.bash sets ROS_DISTRO only with the ros_environment package, which ros-base brings.
+export ROS2_HOST_DISTRO=${ROS_DISTRO:?set it to the distribution, for example jazzy} ROS2_HOST_LATCHED_BYTES=${ROS2_HOST_LATCHED_BYTES:-20000000}
 if [ "$rmw" = rmw_zenoh_cpp ]; then
   router=$(ros2 pkg prefix rmw_zenoh_cpp)/lib/rmw_zenoh_cpp/rmw_zenohd
   ZENOH_CONFIG_OVERRIDE="listen/endpoints=[\"tcp/127.0.0.1:$port\"]" "$router" > "$work/router" 2>&1 &

@@ -336,6 +336,8 @@ jobs:
     needs: [lint-swift-format]
     runs-on: ubuntu-24.04
     timeout-minutes: 40
+    env:
+      ROS_DISTRO: jazzy
     steps:
       - uses: actions/checkout@v4
         with:
