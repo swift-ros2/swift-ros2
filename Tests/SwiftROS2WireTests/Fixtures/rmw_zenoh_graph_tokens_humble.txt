@@ -1,0 +1,81 @@
+# Liveliness tokens declared by rmw_zenoh_cpp 0.1.11 on ROS 2 humble, and what rclpy of the same
+# installation reports of the nodes that declared them. Written by Scripts/graph-tokens/record.sh
+# on 2026-12-23; do not edit. The rows are described in Scripts/graph-tokens/observe.py.
+token	@ros2_lv/123/960883bb3ad06108cfbdce705109bae9/0/0/NN/%/%gt34/graph_node
+token	@ros2_lv/123/960883bb3ad06108cfbdce705109bae9/0/1/MP/%/%gt34/graph_node/%rosout/rcl_interfaces::msg::dds_::Log_/TypeHashNotSupported/:1:,1000:,:10,0:,,
+token	@ros2_lv/123/960883bb3ad06108cfbdce705109bae9/0/10/MP/%/%gt34/graph_node/%gt34%map/nav_msgs::msg::dds_::OccupancyGrid_/TypeHashNotSupported/:1:,1:,:,:,,
+token	@ros2_lv/123/960883bb3ad06108cfbdce705109bae9/0/11/MP/%/%gt34/graph_node/%gt34%scan/sensor_msgs::msg::dds_::LaserScan_/TypeHashNotSupported/2::,5:,:,:,,
+token	@ros2_lv/123/960883bb3ad06108cfbdce705109bae9/0/12/MP/%/%gt34/graph_node/%gt34%points/sensor_msgs::msg::dds_::PointCloud2_/TypeHashNotSupported/2::,5:,:,:,,
+token	@ros2_lv/123/960883bb3ad06108cfbdce705109bae9/0/13/MS/%/%gt34/graph_node/%initialpose/geometry_msgs::msg::dds_::PoseWithCovarianceStamped_/TypeHashNotSupported/::,7:,:,:,,
+token	@ros2_lv/123/960883bb3ad06108cfbdce705109bae9/0/14/MS/%/%gt34/graph_node/%gt34%floor/nav_msgs::msg::dds_::OccupancyGrid_/TypeHashNotSupported/:1:,1:,:,:,,
+token	@ros2_lv/123/960883bb3ad06108cfbdce705109bae9/0/15/MS/%/%gt34/graph_node/%gt34%cloud_in/sensor_msgs::msg::dds_::PointCloud2_/TypeHashNotSupported/2::,5:,:,:,,
+token	@ros2_lv/123/960883bb3ad06108cfbdce705109bae9/0/16/SS/%/%gt34/graph_node/%gt34%reset/std_srvs::srv::dds_::Trigger_/TypeHashNotSupported/::,10:,:,:,,
+token	@ros2_lv/123/960883bb3ad06108cfbdce705109bae9/0/17/SC/%/%gt34/graph_node/%gt34%clear/std_srvs::srv::dds_::Empty_/TypeHashNotSupported/::,10:,:,:,,
+token	@ros2_lv/123/960883bb3ad06108cfbdce705109bae9/0/18/SS/%/%gt34/graph_node/%gt34%lookup%_action%send_goal/tf2_msgs::action::dds_::LookupTransform_SendGoal_/TypeHashNotSupported/::,10:,:,:,,
+token	@ros2_lv/123/960883bb3ad06108cfbdce705109bae9/0/19/SS/%/%gt34/graph_node/%gt34%lookup%_action%cancel_goal/action_msgs::srv::dds_::CancelGoal_/TypeHashNotSupported/::,10:,:,:,,
+token	@ros2_lv/123/960883bb3ad06108cfbdce705109bae9/0/2/MP/%/%gt34/graph_node/%parameter_events/rcl_interfaces::msg::dds_::ParameterEvent_/TypeHashNotSupported/::,1000:,:,:,,
+token	@ros2_lv/123/960883bb3ad06108cfbdce705109bae9/0/20/SS/%/%gt34/graph_node/%gt34%lookup%_action%get_result/tf2_msgs::action::dds_::LookupTransform_GetResult_/TypeHashNotSupported/::,10:,:,:,,
+token	@ros2_lv/123/960883bb3ad06108cfbdce705109bae9/0/21/MP/%/%gt34/graph_node/%gt34%lookup%_action%feedback/tf2_msgs::action::dds_::LookupTransform_FeedbackMessage_/TypeHashNotSupported/::,10:,:,:,,
+token	@ros2_lv/123/960883bb3ad06108cfbdce705109bae9/0/22/MP/%/%gt34/graph_node/%gt34%lookup%_action%status/action_msgs::msg::dds_::GoalStatusArray_/TypeHashNotSupported/:1:,1:,:,:,,
+token	@ros2_lv/123/960883bb3ad06108cfbdce705109bae9/0/23/SC/%/%gt34/graph_node/%gt34%other_lookup%_action%send_goal/tf2_msgs::action::dds_::LookupTransform_SendGoal_/TypeHashNotSupported/::,10:,:,:,,
+token	@ros2_lv/123/960883bb3ad06108cfbdce705109bae9/0/24/SC/%/%gt34/graph_node/%gt34%other_lookup%_action%cancel_goal/action_msgs::srv::dds_::CancelGoal_/TypeHashNotSupported/::,10:,:,:,,
+token	@ros2_lv/123/960883bb3ad06108cfbdce705109bae9/0/25/SC/%/%gt34/graph_node/%gt34%other_lookup%_action%get_result/tf2_msgs::action::dds_::LookupTransform_GetResult_/TypeHashNotSupported/::,10:,:,:,,
+token	@ros2_lv/123/960883bb3ad06108cfbdce705109bae9/0/26/MS/%/%gt34/graph_node/%gt34%other_lookup%_action%feedback/tf2_msgs::action::dds_::LookupTransform_FeedbackMessage_/TypeHashNotSupported/::,10:,:,:,,
+token	@ros2_lv/123/960883bb3ad06108cfbdce705109bae9/0/27/MS/%/%gt34/graph_node/%gt34%other_lookup%_action%status/action_msgs::msg::dds_::GoalStatusArray_/TypeHashNotSupported/:1:,1:,:,:,,
+token	@ros2_lv/123/960883bb3ad06108cfbdce705109bae9/0/3/SS/%/%gt34/graph_node/%gt34%graph_node%describe_parameters/rcl_interfaces::srv::dds_::DescribeParameters_/TypeHashNotSupported/::,1000:,:,:,,
+token	@ros2_lv/123/960883bb3ad06108cfbdce705109bae9/0/4/SS/%/%gt34/graph_node/%gt34%graph_node%get_parameters/rcl_interfaces::srv::dds_::GetParameters_/TypeHashNotSupported/::,1000:,:,:,,
+token	@ros2_lv/123/960883bb3ad06108cfbdce705109bae9/0/5/SS/%/%gt34/graph_node/%gt34%graph_node%get_parameter_types/rcl_interfaces::srv::dds_::GetParameterTypes_/TypeHashNotSupported/::,1000:,:,:,,
+token	@ros2_lv/123/960883bb3ad06108cfbdce705109bae9/0/6/SS/%/%gt34/graph_node/%gt34%graph_node%list_parameters/rcl_interfaces::srv::dds_::ListParameters_/TypeHashNotSupported/::,1000:,:,:,,
+token	@ros2_lv/123/960883bb3ad06108cfbdce705109bae9/0/7/SS/%/%gt34/graph_node/%gt34%graph_node%set_parameters/rcl_interfaces::srv::dds_::SetParameters_/TypeHashNotSupported/::,1000:,:,:,,
+token	@ros2_lv/123/960883bb3ad06108cfbdce705109bae9/0/8/SS/%/%gt34/graph_node/%gt34%graph_node%set_parameters_atomically/rcl_interfaces::srv::dds_::SetParametersAtomically_/TypeHashNotSupported/::,1000:,:,:,,
+token	@ros2_lv/123/960883bb3ad06108cfbdce705109bae9/0/9/MP/%/%gt34/graph_node/%gt34%chatter/std_msgs::msg::dds_::String_/TypeHashNotSupported/::,7:,:,:,,
+token	@ros2_lv/123/960883bb3ad06108cfbdce705109bae9/28/28/NN/%/%/helper
+token	@ros2_lv/123/960883bb3ad06108cfbdce705109bae9/28/29/MP/%/%/helper/%rosout/rcl_interfaces::msg::dds_::Log_/TypeHashNotSupported/:1:,1000:,:10,0:,,
+token	@ros2_lv/123/960883bb3ad06108cfbdce705109bae9/28/30/MP/%/%/helper/%parameter_events/rcl_interfaces::msg::dds_::ParameterEvent_/TypeHashNotSupported/::,1000:,:,:,,
+token	@ros2_lv/123/960883bb3ad06108cfbdce705109bae9/28/31/SS/%/%/helper/%helper%describe_parameters/rcl_interfaces::srv::dds_::DescribeParameters_/TypeHashNotSupported/::,1000:,:,:,,
+token	@ros2_lv/123/960883bb3ad06108cfbdce705109bae9/28/32/SS/%/%/helper/%helper%get_parameters/rcl_interfaces::srv::dds_::GetParameters_/TypeHashNotSupported/::,1000:,:,:,,
+token	@ros2_lv/123/960883bb3ad06108cfbdce705109bae9/28/33/SS/%/%/helper/%helper%get_parameter_types/rcl_interfaces::srv::dds_::GetParameterTypes_/TypeHashNotSupported/::,1000:,:,:,,
+token	@ros2_lv/123/960883bb3ad06108cfbdce705109bae9/28/34/SS/%/%/helper/%helper%list_parameters/rcl_interfaces::srv::dds_::ListParameters_/TypeHashNotSupported/::,1000:,:,:,,
+token	@ros2_lv/123/960883bb3ad06108cfbdce705109bae9/28/35/SS/%/%/helper/%helper%set_parameters/rcl_interfaces::srv::dds_::SetParameters_/TypeHashNotSupported/::,1000:,:,:,,
+token	@ros2_lv/123/960883bb3ad06108cfbdce705109bae9/28/36/SS/%/%/helper/%helper%set_parameters_atomically/rcl_interfaces::srv::dds_::SetParametersAtomically_/TypeHashNotSupported/::,1000:,:,:,,
+token	@ros2_lv/123/960883bb3ad06108cfbdce705109bae9/28/37/SS/%/%/helper/%gt34%reset/std_srvs::srv::dds_::Trigger_/TypeHashNotSupported/::,10:,:,:,,
+token	@ros2_lv/123/960883bb3ad06108cfbdce705109bae9/28/38/SS/%/%/helper/%clear_all/std_srvs::srv::dds_::Empty_/TypeHashNotSupported/::,10:,:,:,,
+cli	/gt34/clear	std_srvs/srv/Empty	graph_node	/gt34
+cli	/gt34/other_lookup/_action/cancel_goal	action_msgs/srv/CancelGoal	graph_node	/gt34
+cli	/gt34/other_lookup/_action/get_result	tf2_msgs/action/LookupTransform_GetResult	graph_node	/gt34
+cli	/gt34/other_lookup/_action/send_goal	tf2_msgs/action/LookupTransform_SendGoal	graph_node	/gt34
+node	graph_node	/gt34
+node	helper	/
+pub	/gt34/chatter	std_msgs/msg/String	-	RELIABLE	VOLATILE	graph_node	/gt34
+pub	/gt34/lookup/_action/feedback	tf2_msgs/action/LookupTransform_FeedbackMessage	-	RELIABLE	VOLATILE	graph_node	/gt34
+pub	/gt34/lookup/_action/status	action_msgs/msg/GoalStatusArray	-	RELIABLE	TRANSIENT_LOCAL	graph_node	/gt34
+pub	/gt34/map	nav_msgs/msg/OccupancyGrid	-	RELIABLE	TRANSIENT_LOCAL	graph_node	/gt34
+pub	/gt34/points	sensor_msgs/msg/PointCloud2	-	BEST_EFFORT	VOLATILE	graph_node	/gt34
+pub	/gt34/scan	sensor_msgs/msg/LaserScan	-	BEST_EFFORT	VOLATILE	graph_node	/gt34
+pub	/parameter_events	rcl_interfaces/msg/ParameterEvent	-	RELIABLE	VOLATILE	graph_node	/gt34
+pub	/parameter_events	rcl_interfaces/msg/ParameterEvent	-	RELIABLE	VOLATILE	helper	/
+pub	/rosout	rcl_interfaces/msg/Log	-	RELIABLE	TRANSIENT_LOCAL	graph_node	/gt34
+pub	/rosout	rcl_interfaces/msg/Log	-	RELIABLE	TRANSIENT_LOCAL	helper	/
+srv	/clear_all	std_srvs/srv/Empty	helper	/
+srv	/gt34/graph_node/describe_parameters	rcl_interfaces/srv/DescribeParameters	graph_node	/gt34
+srv	/gt34/graph_node/get_parameter_types	rcl_interfaces/srv/GetParameterTypes	graph_node	/gt34
+srv	/gt34/graph_node/get_parameters	rcl_interfaces/srv/GetParameters	graph_node	/gt34
+srv	/gt34/graph_node/list_parameters	rcl_interfaces/srv/ListParameters	graph_node	/gt34
+srv	/gt34/graph_node/set_parameters	rcl_interfaces/srv/SetParameters	graph_node	/gt34
+srv	/gt34/graph_node/set_parameters_atomically	rcl_interfaces/srv/SetParametersAtomically	graph_node	/gt34
+srv	/gt34/lookup/_action/cancel_goal	action_msgs/srv/CancelGoal	graph_node	/gt34
+srv	/gt34/lookup/_action/get_result	tf2_msgs/action/LookupTransform_GetResult	graph_node	/gt34
+srv	/gt34/lookup/_action/send_goal	tf2_msgs/action/LookupTransform_SendGoal	graph_node	/gt34
+srv	/gt34/reset	std_srvs/srv/Trigger	graph_node	/gt34
+srv	/gt34/reset	std_srvs/srv/Trigger	helper	/
+srv	/helper/describe_parameters	rcl_interfaces/srv/DescribeParameters	helper	/
+srv	/helper/get_parameter_types	rcl_interfaces/srv/GetParameterTypes	helper	/
+srv	/helper/get_parameters	rcl_interfaces/srv/GetParameters	helper	/
+srv	/helper/list_parameters	rcl_interfaces/srv/ListParameters	helper	/
+srv	/helper/set_parameters	rcl_interfaces/srv/SetParameters	helper	/
+srv	/helper/set_parameters_atomically	rcl_interfaces/srv/SetParametersAtomically	helper	/
+sub	/gt34/cloud_in	sensor_msgs/msg/PointCloud2	-	BEST_EFFORT	VOLATILE	graph_node	/gt34
+sub	/gt34/floor	nav_msgs/msg/OccupancyGrid	-	RELIABLE	TRANSIENT_LOCAL	graph_node	/gt34
+sub	/gt34/other_lookup/_action/feedback	tf2_msgs/action/LookupTransform_FeedbackMessage	-	RELIABLE	VOLATILE	graph_node	/gt34
+sub	/gt34/other_lookup/_action/status	action_msgs/msg/GoalStatusArray	-	RELIABLE	TRANSIENT_LOCAL	graph_node	/gt34
+sub	/initialpose	geometry_msgs/msg/PoseWithCovarianceStamped	-	RELIABLE	VOLATILE	graph_node	/gt34
