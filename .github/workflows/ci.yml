@@ -571,12 +571,17 @@ jobs:
       # ndk-sysroot — it ships a setup-android-sdk.sh script that
       # hydrates ndk-sysroot from a locally installed NDK in-place.
       # Without running it, clang can't find <sys/time.h> / <string.h>
-      # under the SDK's --sysroot. The script requires NDK >= r27.
-      - name: Install Android NDK r27c
+      # under the SDK's --sysroot. The script accepts NDK r27 and newer,
+      # but the SDK's runtime was built against the libc++ of r30: with
+      # r27c the build passes and nothing starts on a device
+      # (`cannot locate symbol "_ZNSt6__ndk113__hash_memoryEPKvm"
+      # referenced by libswiftCore.so`). Keep the NDK at the release the
+      # SDK of the Swift version above was built with.
+      - name: Install Android NDK r30
         id: setup-ndk
         uses: nttld/setup-ndk@v1
         with:
-          ndk-version: r27c
+          ndk-version: r30
           add-to-path: false
       # The bundle is downloaded with curl (which retries) into the Actions
       # cache and installed from the local file. SwiftPM's own downloader

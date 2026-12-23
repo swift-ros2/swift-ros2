@@ -314,7 +314,7 @@ Then add the same `.package(url:)` dependency as Apple. `swift build` threads `-
 
 ### Android (cross-compile from macOS or Linux)
 
-Install the Swift 6.4.2 Android SDK (see [Getting Started with the Swift SDK for Android](https://www.swift.org/documentation/articles/swift-sdk-for-android-getting-started.html) on swift.org), install Android NDK ≥ r27, then run the bundled `setup-android-sdk.sh` once to symlink the NDK sysroot into place (see the same page for the exact incantation).
+Install the Swift 6.4.2 Android SDK (see [Getting Started with the Swift SDK for Android](https://www.swift.org/documentation/articles/swift-sdk-for-android-getting-started.html) on swift.org), install Android NDK r30, then run the bundled `setup-android-sdk.sh` once to symlink the NDK sysroot into place (see the same page for the exact incantation). The script accepts an older NDK and the build passes with it, but the app then fails to load on the device (`cannot locate symbol "_ZNSt6__ndk113__hash_memoryEPKvm" referenced by libswiftCore.so`): the SDK's Swift runtime needs the `libc++_shared.so` of r30, which also has to be packaged with the app.
 
 ```bash
 swift sdk install <android-sdk-url> --checksum <sha>
