@@ -6,15 +6,18 @@
 //   /graph_ns/map   std_msgs/msg/String  reliable, transient-local (.latched)
 //   /graph_ns/scan  sensor_msgs/msg/Imu  best effort, volatile (.sensorData)
 //   a Fibonacci action server `fibonacci` (its hidden
-//   /graph_ns/fibonacci/_action/feedback and /_action/status topics)
+//   /graph_ns/fibonacci/_action/feedback and /_action/status topics, and its
+//   three hidden services)
+//   a Trigger server `reset`, and a Trigger client `elsewhere` without a server
 //
 // (the types are ones the test fixtures carry and the RCL registry bundles).
 // Until the latest-only check the observer context has no node of its own:
-// its topicGraph() calls go
+// its graph() calls go
 // through the session's internal graph node, the context's only node. The
-// observer polls until every expected topic is listed, then asserts the names,
-// ROS types, QoS and owning node, that the hidden action topics are listed, and
-// that the graph node owns no publisher. Whether /rosout and /parameter_events
+// observer polls until every expected topic and service is listed, then asserts
+// the names, ROS types, QoS and owning node, that the hidden action topics and
+// services are listed, that the service without a server is not, and that the
+// graph node owns no publisher and no server. Whether /rosout and /parameter_events
 // appear is printed, not asserted. Then the latest-only check runs on real rcl
 // (see below), then the publisher context shuts down and the observer polls
 // until its topics are gone.
@@ -77,23 +80,29 @@ do {
 // Read the graph before anything is published: the first call creates the
 // observer's graph node, and an early result may be empty.
 do {
-    _ = try await observer.topicGraph()
+    _ = try await observer.graph()
 } catch {
-    fail("the first topicGraph() threw: \(error)")
+    fail("the first graph() threw: \(error)")
 }
 
 let node: ROS2Node
 let mapPublisher: ROS2Publisher<SwiftROS2TestFixtures.StringMsg>
 let scanPublisher: ROS2Publisher<Imu>
+let resetServer: ROS2Service<TriggerSrv>
+let elsewhereClient: ROS2Client<TriggerSrv>
 do {
     node = try await publisherContext.createNode(name: "graph_pub", namespace: "/graph_ns")
     mapPublisher = try await node.createPublisher(SwiftROS2TestFixtures.StringMsg.self, topic: "map", qos: .latched)
     scanPublisher = try await node.createPublisher(Imu.self, topic: "scan", qos: .sensorData)
     _ = try await node.createActionServer(
         FibonacciAction.self, name: "fibonacci", handler: GraphFibonacciHandler())
+    resetServer = try await node.createService(TriggerSrv.self, name: "reset") { _ in
+        TriggerSrv.Response(success: true, message: "")
+    }
+    elsewhereClient = try await node.createClient(TriggerSrv.self, name: "elsewhere")
     try mapPublisher.publish(SwiftROS2TestFixtures.StringMsg(data: "map"))
 } catch {
-    fail("creating the publishers threw: \(error)")
+    fail("creating the endpoints threw: \(error)")
 }
 
 let mapTopic = "/graph_ns/map"
@@ -102,14 +111,30 @@ let feedbackTopic = "/graph_ns/fibonacci/_action/feedback"
 let statusTopic = "/graph_ns/fibonacci/_action/status"
 let expectedTopics: Set<String> = [mapTopic, scanTopic, feedbackTopic, statusTopic]
 
-func pollGraph(until done: ([TopicInfo]) -> Bool, budget: Duration) async -> [TopicInfo]? {
+/// What the observer must list of `graph_pub`'s services, apart from its parameter services.
+let expectedServices: [ServiceInfo] = [
+    ("/graph_ns/fibonacci/_action/cancel_goal", "action_msgs/srv/CancelGoal"),
+    ("/graph_ns/fibonacci/_action/get_result", "example_interfaces/action/Fibonacci_GetResult"),
+    ("/graph_ns/fibonacci/_action/send_goal", "example_interfaces/action/Fibonacci_SendGoal"),
+    ("/graph_ns/reset", TriggerSrv.typeInfo.serviceName),
+].map { name, typeName in
+    ServiceInfo(name: name, typeName: typeName, servers: [.init(nodeName: "graph_pub", nodeNamespace: "/graph_ns")])
+}
+
+func ours(_ services: [ServiceInfo]) -> [ServiceInfo] {
+    services.filter { service in
+        service.servers.contains { $0.nodeName == "graph_pub" } && !service.name.hasPrefix("/graph_ns/graph_pub/")
+    }
+}
+
+func pollGraph(until done: (ROS2Graph) -> Bool, budget: Duration) async -> ROS2Graph? {
     let deadline = ContinuousClock.now + budget
-    var last: [TopicInfo] = []
+    var last = ROS2Graph(topics: [], services: [])
     while ContinuousClock.now < deadline {
         do {
-            last = try await observer.topicGraph()
+            last = try await observer.graph()
         } catch {
-            fail("topicGraph() threw while polling: \(error)")
+            fail("graph() threw while polling: \(error)")
         }
         if done(last) { return last }
         try? await Task.sleep(for: .milliseconds(100))
@@ -129,11 +154,13 @@ func attributed(_ graph: [TopicInfo]) -> Set<String> {
 }
 
 guard
-    let graph = await pollGraph(
-        until: { attributed($0).isSuperset(of: expectedTopics) }, budget: .seconds(15))
+    let whole = await pollGraph(
+        until: { attributed($0.topics).isSuperset(of: expectedTopics) && ours($0.services) == expectedServices },
+        budget: .seconds(15))
 else {
-    fail("the observer did not list every graph_pub topic within 15 s")
+    fail("the observer did not list every graph_pub topic and service within 15 s")
 }
+let graph = whole.topics
 
 func topic(_ name: String) -> TopicInfo {
     guard let info = graph.first(where: { $0.name == name }) else { fail("\(name) is not listed") }
@@ -169,12 +196,20 @@ guard graph == graph.sorted(by: { ($0.name, $0.typeName) < ($1.name, $1.typeName
 guard !graph.contains(where: { $0.publishers.contains { $0.nodeName == "_swift_ros2_graph" } }) else {
     fail("the internal graph node owns a publisher")
 }
+guard !whole.services.contains(where: { $0.servers.contains { $0.nodeName == "_swift_ros2_graph" } }) else {
+    fail("the internal graph node owns a server")
+}
+guard !whole.services.contains(where: { $0.name == "/graph_ns/elsewhere" }) else {
+    fail("a service without a server is listed")
+}
 
 func owners(_ name: String) -> String {
     guard let info = graph.first(where: { $0.name == name }) else { return "not listed" }
     return info.publishers.map { "\($0.nodeNamespace)|\($0.nodeName)" }.joined(separator: ",")
 }
-print("graph: \(graph.count) topics; /rosout: \(owners("/rosout")); /parameter_events: \(owners("/parameter_events"))")
+print(
+    "graph: \(graph.count) topics, \(whole.services.count) services; /rosout: \(owners("/rosout")); "
+        + "/parameter_events: \(owners("/parameter_events"))")
 
 // MARK: - Latest-only delivery on real rcl
 
@@ -268,19 +303,21 @@ guard publishSeconds < 2.0 else {
 }
 latestSubscription.cancel()
 
-withExtendedLifetime((mapPublisher, scanPublisher, latestPublisher)) {}
+withExtendedLifetime((mapPublisher, scanPublisher, latestPublisher, resetServer, elsewhereClient)) {}
 await publisherContext.shutdown()
 
 // Every name, attributed or not: a closed context disposes its endpoints.
 guard
     await pollGraph(
-        until: { Set($0.map(\.name)).isDisjoint(with: expectedTopics) }, budget: .seconds(15)) != nil
+        until: { Set($0.topics.map(\.name)).isDisjoint(with: expectedTopics) && ours($0.services).isEmpty },
+        budget: .seconds(15)) != nil
 else {
-    fail("graph_pub's topics were still listed 15 s after its context shut down")
+    fail("graph_pub's topics or services were still listed 15 s after its context shut down")
 }
 
 print(
-    "crcl_graph_loopback OK: \(expectedTopics.count) topics with QoS and node, removed after shutdown; "
+    "crcl_graph_loopback OK: \(expectedTopics.count) topics with QoS and node and \(expectedServices.count) services, "
+        + "removed after shutdown; "
         + "latest-only delivered \(sequences.count) of \(messageCount), last \(sequences.last ?? -1), "
         + "publish loop \(String(format: "%.2f", publishSeconds)) s")
 fflush(stdout)

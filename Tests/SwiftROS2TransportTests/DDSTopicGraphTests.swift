@@ -48,6 +48,80 @@ final class DDSTopicGraphTests: XCTestCase {
             ])
     }
 
+    /// A service server is the writer of `rr/<service>Reply`. A client's writer
+    /// (`rq/<service>Request`) and names without a service in them give nothing.
+    func testReplyWritersAreTheServiceServers() async throws {
+        let (session, client) = try await openSession()
+        defer { try? session.close() }
+        let participant = Self.remoteParticipant()
+        let trigger = "std_srvs::srv::dds_::Trigger_Response_"
+        client.discoverySnapshotValue = DDSDiscoverySnapshot(
+            publications: [
+                Self.publication(participant, 1, topic: "rr/gt/dockReply", type: trigger),
+                Self.publication(
+                    participant, 2, topic: "rq/gt/undockRequest", type: "std_srvs::srv::dds_::Trigger_Request_"),
+                Self.publication(
+                    participant, 3, topic: "rr/gt/lookup/_action/send_goalReply",
+                    type: "tf2_msgs::action::dds_::LookupTransform_SendGoal_Response_"),
+                Self.publication(participant, 4, topic: "rr/Reply", type: trigger),
+                Self.publication(participant, 5, topic: "rr/gt/dock", type: trigger),
+                Self.publication(participant, 6, topic: "rt/chatter", type: "std_msgs::msg::dds_::String_"),
+                Self.publication(participant, 7, topic: "rr/oddReply", type: "pkg::NotAROSResponse"),
+            ],
+            participantGUIDs: [participant])
+        deliverRecord(
+            client,
+            ParticipantEntitiesInfo(
+                participantGid: participant,
+                nodes: [.init(namespace: "/gt", name: "base", writerGids: [Self.guid(participant, 1)])]),
+            gidSize: 16)
+
+        let graph = try await session.graphSnapshot()
+
+        XCTAssertEqual(graph.publishers.map(\.topicName), ["/chatter"])
+        XCTAssertEqual(
+            Set(graph.serviceServers),
+            [
+                GraphServiceServer(
+                    serviceName: "/gt/dock", typeName: "std_srvs/srv/Trigger", nodeName: "base", nodeNamespace: "/gt"),
+                GraphServiceServer(
+                    serviceName: "/gt/lookup/_action/send_goal",
+                    typeName: "tf2_msgs/action/LookupTransform_SendGoal", nodeName: "_NODE_NAME_UNKNOWN_",
+                    nodeNamespace: "_NODE_NAMESPACE_UNKNOWN_"),
+                GraphServiceServer(
+                    serviceName: "/odd", typeName: "pkg/NotAROSResponse", nodeName: "_NODE_NAME_UNKNOWN_",
+                    nodeNamespace: "_NODE_NAMESPACE_UNKNOWN_"),
+            ])
+        XCTAssertEqual(graph.serviceServers.count, 3)
+    }
+
+    /// The names a swift-ros2 server creates are the ones the graph reads.
+    func testAnOwnServiceServerIsListedUnderItsNode() async throws {
+        let (session, client) = try await openSession()
+        defer { try? session.close() }
+        try session.registerNode(name: "base", namespace: "/gt")
+        _ = try session.createServiceServer(
+            name: "/gt/reset", serviceTypeName: "std_srvs/srv/Trigger", requestTypeHash: nil, responseTypeHash: nil,
+            serviceTypeHash: nil, qos: .default, nodeName: "base", nodeNamespace: "/gt", handler: { _ in Data() })
+        let writer = try XCTUnwrap(client.createdWriterHandles.first { $0.topic == "rr/gt/resetReply" })
+        let type = try XCTUnwrap(client.writers.first { $0.topic == "rr/gt/resetReply" }?.type)
+        let participant = try XCTUnwrap(client.participantGuidValue)
+        client.discoverySnapshotValue = DDSDiscoverySnapshot(
+            publications: [
+                Self.publication(
+                    guid: try XCTUnwrap(writer.guid), participant: participant, topic: writer.topic, type: type)
+            ],
+            participantGUIDs: [participant])
+
+        let servers = try await session.graphSnapshot().serviceServers
+        XCTAssertEqual(
+            servers,
+            [
+                GraphServiceServer(
+                    serviceName: "/gt/reset", typeName: "std_srvs/srv/Trigger", nodeName: "base", nodeNamespace: "/gt")
+            ])
+    }
+
     func testQoSMapsToWhatAReaderCanRequest() async throws {
         let (session, client) = try await openSession()
         defer { try? session.close() }

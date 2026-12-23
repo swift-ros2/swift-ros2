@@ -1,0 +1,114 @@
+// Graph.swift
+// The graph of a context's ROS domain, read at one time.
+
+import Foundation
+import SwiftROS2Transport
+
+/// One service of the ROS graph, with the servers of one type.
+public struct ServiceInfo: Sendable, Equatable {
+    /// The node that owns one server.
+    public struct Server: Sendable, Equatable {
+        /// The name of the node, or `_NODE_NAME_UNKNOWN_` when the transport cannot
+        /// attribute the server, as ``EndpointQoS/nodeName`` has it.
+        public let nodeName: String
+        /// The absolute namespace of that node (`/` for the root namespace), or
+        /// `_NODE_NAMESPACE_UNKNOWN_` when the transport cannot attribute the server.
+        public let nodeNamespace: String
+
+        /// Creates a server description, for tests and for callers that build a graph
+        /// themselves.
+        public init(nodeName: String, nodeNamespace: String) {
+            self.nodeName = nodeName
+            self.nodeNamespace = nodeNamespace
+        }
+    }
+
+    /// The absolute service name, for example `/kachaka/dock`.
+    public let name: String
+    /// The ROS type name, for example `std_srvs/srv/Trigger`. A service served with two
+    /// types appears as two `ServiceInfo` values with the same `name`.
+    public let typeName: String
+    /// Every known server of `name` with type `typeName`, never empty. Sorted by node
+    /// namespace and node name.
+    public let servers: [Server]
+
+    /// Creates a service description, for tests and for callers that build a graph
+    /// themselves.
+    public init(name: String, typeName: String, servers: [Server]) {
+        self.name = name
+        self.typeName = typeName
+        self.servers = servers
+    }
+}
+
+/// What ``ROS2Context/graph()`` read of a ROS domain at one time.
+///
+/// Later releases add lists; the ones here keep their meaning, hidden names included.
+public struct ROS2Graph: Sendable, Equatable {
+    /// The published topics, exactly what ``ROS2Context/topicGraph()`` lists.
+    public let topics: [TopicInfo]
+    /// The services that have at least one server, one entry per name and type, sorted by
+    /// name and then type.
+    ///
+    /// Hidden services are listed: a node's parameter services
+    /// (`/<node>/get_parameters`) and an action's (`/<action>/_action/send_goal`). A name
+    /// only a client asks for, which `ros2 service list` shows too, is not.
+    public let services: [ServiceInfo]
+
+    /// Creates a graph, for tests and for callers that build one themselves.
+    public init(topics: [TopicInfo], services: [ServiceInfo]) {
+        self.topics = topics
+        self.services = services
+    }
+}
+
+extension ROS2Context {
+    /// Returns a snapshot of this context's ROS domain: the published topics and the
+    /// services that have a server.
+    ///
+    /// ```swift
+    /// let graph = try await context.graph()
+    /// let triggers = graph.services.filter { $0.typeName == "std_srvs/srv/Trigger" }
+    /// ```
+    ///
+    /// All lists come from one read, so they belong to the same moment. What
+    /// ``topicGraph()`` says of its result holds for every list: this context's own
+    /// endpoints are in it, the first seconds after the context opens can miss remote ones,
+    /// and a remote endpoint that went away without saying so stays listed on wire DDS and
+    /// RCL until its participant's lease expires. Poll; do not read an early empty list as
+    /// "no services".
+    ///
+    /// Wire Zenoh asks the router for every endpoint of the domain on every call, which is
+    /// a larger answer than ``topicGraph()``'s. A client that polls one of the two should
+    /// poll only that one. RCL does not list a server it cannot attribute to a node.
+    ///
+    /// The call does not observe task cancellation, as ``topicGraph()`` does not.
+    ///
+    /// - Throws: What ``topicGraph()`` throws, in the same cases.
+    public func graph() async throws -> ROS2Graph {
+        guard let session = session as? any TopicGraphSession else {
+            throw TransportError.unsupportedFeature("graph")
+        }
+        let snapshot = try await session.graphSnapshot()
+        return ROS2Graph(
+            topics: Self.topics(from: snapshot.publishers),
+            services: Self.services(from: snapshot.serviceServers))
+    }
+
+    /// Groups `servers` by service name and type and sorts the groups and their servers,
+    /// the shape ``ROS2Graph/services`` has on every transport.
+    static func services(from servers: [GraphServiceServer]) -> [ServiceInfo] {
+        struct Key: Hashable {
+            let name: String
+            let typeName: String
+        }
+        let groups = Dictionary(grouping: servers) { Key(name: $0.serviceName, typeName: $0.typeName) }
+        return groups.map { key, members in
+            ServiceInfo(
+                name: key.name, typeName: key.typeName,
+                servers: members.map { ServiceInfo.Server(nodeName: $0.nodeName, nodeNamespace: $0.nodeNamespace) }
+                    .sorted { ($0.nodeNamespace, $0.nodeName) < ($1.nodeNamespace, $1.nodeName) })
+        }
+        .sorted { ($0.name, $0.typeName) < ($1.name, $1.typeName) }
+    }
+}

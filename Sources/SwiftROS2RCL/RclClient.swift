@@ -47,6 +47,31 @@ private func rclGraphPublisherCallbackBridge(
             nodeNamespace: nodeNamespace.map { String(cString: $0) } ?? ""))
 }
 
+/// Collects the service servers `crcl_graph_service_servers` reports, as
+/// ``RclGraphCollector`` does the publishers.
+private final class RclGraphServiceCollector {
+    var servers: [GraphServiceServer] = []
+}
+
+/// C-callable bridge matching `crcl_graph_service_server_callback_t`, with an unretained
+/// `RclGraphServiceCollector` as `ctx`.
+private func rclGraphServiceServerCallbackBridge(
+    ctx: UnsafeMutableRawPointer?,
+    serviceName: UnsafePointer<CChar>?,
+    serviceType: UnsafePointer<CChar>?,
+    nodeName: UnsafePointer<CChar>?,
+    nodeNamespace: UnsafePointer<CChar>?
+) {
+    guard let ctx, let serviceName else { return }
+    let collector = Unmanaged<RclGraphServiceCollector>.fromOpaque(ctx).takeUnretainedValue()
+    collector.servers.append(
+        GraphServiceServer(
+            serviceName: String(cString: serviceName),
+            typeName: serviceType.map { String(cString: $0) } ?? "",
+            nodeName: nodeName.map { String(cString: $0) } ?? "",
+            nodeNamespace: nodeNamespace.map { String(cString: $0) } ?? ""))
+}
+
 /// Per-box lock serializes destroy vs. publish on the same publisher pointer.
 final class RclPublisherBox: RclPublisherHandle, @unchecked Sendable {
     private var ptr: OpaquePointer?
@@ -1238,6 +1263,21 @@ package final class RclClient: RclClientProtocol, @unchecked Sendable {
             throw TransportError.sessionUnhealthy("rcl graph query failed: \(lastError())")
         }
         return collector.records
+    }
+
+    package func graphServiceServers(node: any RclNodeHandle) throws -> [GraphServiceServer] {
+        guard let b = node as? RclNodeBox else {
+            throw TransportError.invalidConfiguration("graphServiceServers: not a node of this client")
+        }
+        let collector = RclGraphServiceCollector()
+        let ret = withExtendedLifetime(collector) {
+            crcl_graph_service_servers(
+                b.ptr, rclGraphServiceServerCallbackBridge, Unmanaged.passUnretained(collector).toOpaque())
+        }
+        guard ret == 0 else {
+            throw TransportError.sessionUnhealthy("rcl graph query failed: \(lastError())")
+        }
+        return collector.servers
     }
 
     /// Fail-loud gate for zenoh-backed rcl graphs: on a marshal-registry miss

@@ -518,6 +518,7 @@ jobs:
             ros-jazzy-sensor-msgs ros-jazzy-geometry-msgs ros-jazzy-std-msgs \
             ros-jazzy-std-srvs ros-jazzy-example-interfaces ros-jazzy-tf2-msgs \
             ros-jazzy-point-cloud-interfaces ros-jazzy-ros2topic \
+            ros-jazzy-ros2node ros-jazzy-ros2service ros-jazzy-ros2action ros-jazzy-ros2pkg ros-jazzy-nav-msgs \
             python3-colcon-common-extensions python3-empy ros-jazzy-rosidl-default-generators git
 
       # Pinned to the exact tarball ci.yml's build-linux job uses for
@@ -582,6 +583,20 @@ jobs:
           # SwiftROS2BenchTests rides along: the RESULT-line stack stamp is
           # build-arm-dependent and its Linux-RCL branch only exists here.
           swift test --filter 'SwiftROS2RCLTests|SwiftROS2BenchTests'
+
+      # ROS2Context.graph() on real rcl beside nodes of the same installation: it must list what the
+      # `ros2` command line says of them. ci.yml's host-graph job does the same for the wire transports.
+      - name: Compare graph() with the ros2 command line (Linux RCL, rmw_cyclonedds_cpp)
+        run: |
+          source /opt/ros/jazzy/setup.bash
+          source "$HOME/ros2_overlay/install/setup.bash"
+          export ROS2_RCL_PREFIX="$HOME/ros2_overlay/install:/opt/ros/jazzy"
+          export PKG_CONFIG_PATH="/opt/ros/jazzy/lib/$(uname -m)-linux-gnu/pkgconfig:${PKG_CONFIG_PATH:-}"
+          timeout -k 10 300 Scripts/host-graph/check.sh rmw_cyclonedds_cpp \
+            swift test --skip-build --filter HostGraphTests 2>&1 | tee /tmp/host-graph.log || true
+          # A skipped test is a success for XCTest, so the test has to have passed.
+          grep -q "testTheGraphIsWhatTheCommandLineSays' passed" /tmp/host-graph.log \
+            || { echo "::error::ROS2Context.graph() differs from the ros2 command line on rcl"; exit 1; }
 
       # Loopback smokes on each rmw. The unit tests above drive both rmw from
       # one test process; these run the shipped executables against the

@@ -1,5 +1,5 @@
 // ZenohTransportSession+Graph.swift
-// The topic graph of a wire Zenoh session: the publishers rmw_zenoh_cpp announces.
+// The graph of a wire Zenoh session: the endpoints rmw_zenoh_cpp announces.
 
 import Foundation
 import SwiftROS2Wire
@@ -20,9 +20,32 @@ extension ZenohTransportSession: TopicGraphSession {
     package func publisherEndpoints() async throws -> [GraphPublisherEndpoint] {
         let (config, codec) = try openState()
         let keyExpr = codec.makePublisherLivelinessQuery(domainId: config.domainId)
+        return try await tokens(keyExpr, through: publisherQueries).compactMap { token in
+            ZenohWireCodec.parsePublisherToken(token).map(GraphPublisherEndpoint.init(zenohToken:))
+        }
+    }
+
+    /// Every publisher and service server of the domain, read from the liveliness tokens
+    /// of all its entities.
+    ///
+    /// One liveliness query per call, on `@ros2_lv/<domain>/**`, the key rmw_zenoh_cpp
+    /// itself subscribes to. Otherwise as ``publisherEndpoints()``, with a single flight
+    /// and a stalled-query budget of its own.
+    package func graphSnapshot() async throws -> GraphSnapshot {
+        let (config, codec) = try openState()
+        let keyExpr = codec.makeGraphLivelinessQuery(domainId: config.domainId)
+        let entities = try await tokens(keyExpr, through: snapshotQueries)
+            .compactMap(ZenohWireCodec.parseEntityToken)
+        return GraphSnapshot(
+            publishers: entities.compactMap(\.publisher).map(GraphPublisherEndpoint.init(zenohToken:)),
+            serviceServers: entities.compactMap(GraphServiceServer.init(zenohEntity:)))
+    }
+
+    /// The tokens the router lists for `keyExpr` and the session's own, each once.
+    private func tokens(_ keyExpr: String, through queries: ZenohGraphQueries) async throws -> Set<String> {
         let timeoutMs = graphLimits.deadline.zenohQueryTimeoutMs
         let client = self.client
-        let remote = try await graphQueries.tokens { onReply, onFinish in
+        let remote = try await queries.tokens { onReply, onFinish in
             try client.livelinessGet(
                 keyExpr: keyExpr,
                 timeoutMs: timeoutMs,
@@ -31,10 +54,7 @@ extension ZenohTransportSession: TopicGraphSession {
                 },
                 onFinish: onFinish)
         }
-        let tokens = Set(remote).union(ownPublisherTokens.snapshot)
-        return tokens.compactMap { token in
-            ZenohWireCodec.parsePublisherToken(token).map(GraphPublisherEndpoint.init(zenohToken:))
-        }
+        return Set(remote).union(ownTokens.snapshot)
     }
 }
 
@@ -47,5 +67,17 @@ extension GraphPublisherEndpoint {
             durability: info.durability == .transientLocal ? .transientLocal : .volatile,
             nodeName: info.nodeName,
             nodeNamespace: info.nodeNamespace)
+    }
+}
+
+extension GraphServiceServer {
+    /// The service server `entity` announces, or `nil` when it is of another kind.
+    init?(zenohEntity entity: ZenohEntityToken) {
+        guard entity.kind == .serviceServer, let endpoint = entity.endpoint else { return nil }
+        self.init(
+            serviceName: endpoint.name,
+            typeName: endpoint.typeName,
+            nodeName: entity.nodeName,
+            nodeNamespace: entity.nodeNamespace)
     }
 }

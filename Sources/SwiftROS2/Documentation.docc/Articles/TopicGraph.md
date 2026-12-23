@@ -1,6 +1,7 @@
-# Discovering Topics
+# Discovering Topics and Services
 
-List the published topics of a ROS domain, with each publisher's QoS and node.
+List the published topics of a ROS domain, with each publisher's QoS and node, and its
+services, with the nodes that serve them.
 
 ## Overview
 
@@ -35,7 +36,7 @@ Swift type), and node namespaces are absolute, `/` for the root namespace.
 ## What the snapshot contains
 
 - **Hidden topics.** The `/<action>/_action/feedback` and `/<action>/_action/status`
-  topics of action servers are listed. Service topics are not.
+  topics of action servers are listed. The DDS topics that carry services are not.
 - **Your own publishers.** The context's own publishers, and those of other contexts
   in the process, are listed. Drop them by node name and namespace (see below).
 - **Unknown nodes.** A publisher whose node the transport cannot attribute is listed
@@ -46,6 +47,38 @@ Swift type), and node namespaces are absolute, `/` for the root namespace.
   as ``QoSProfile/Reliability/bestEffort``, and a durability it cannot read as
   TRANSIENT_LOCAL (or, on wire DDS, TRANSIENT or PERSISTENT) as
   ``QoSProfile/Durability/volatile``.
+
+## Services
+
+``ROS2Context/graph()`` returns the topics and the services of one moment. Its
+``ROS2Graph/topics`` are what ``ROS2Context/topicGraph()`` returns; its
+``ROS2Graph/services`` hold one ``ServiceInfo`` per service name and type, with the nodes
+that serve it:
+
+```swift
+let graph = try await context.graph()
+for service in graph.services where service.typeName == "std_srvs/srv/Trigger" {
+    for server in service.servers {
+        print(service.name, "served by", server.nodeNamespace, server.nodeName)
+    }
+}
+```
+
+- **Only services with a server.** `ros2 service list` also shows the names that only a
+  client asks for; the graph leaves them out, so ``ServiceInfo/servers`` is never empty.
+- **Hidden services.** A node's parameter services (`/<node>/get_parameters`) and an
+  action's (`/<action>/_action/send_goal`, `…/get_result`, `…/cancel_goal`) are listed.
+- **Two nodes, one name.** Both are in ``ServiceInfo/servers``. A call reaches one of them,
+  and which one is not defined.
+- **No QoS.** Services are reliable, and a client does not choose its QoS from the server's.
+- **Actions.** A node that publishes `/<action>/_action/feedback` with a type that ends in
+  `_FeedbackMessage` is a server of that action, the rule `ros2 action list` uses.
+
+An app that polls both lists polls ``ROS2Context/graph()`` alone: a second poll of
+``ROS2Context/topicGraph()`` tells it nothing more. On wire Zenoh the router answers
+``ROS2Context/graph()`` with the tokens of every endpoint and node of the domain, and
+``ROS2Context/topicGraph()`` with those of the publishers only, so an app that needs the
+topics alone keeps the latter. What follows holds for both.
 
 ## Choosing a subscriber QoS
 
@@ -88,7 +121,7 @@ publishers changes.
 
 | | Wire Zenoh | Wire DDS | RCL |
 |---|---|---|---|
-| Source | the router, asked for the publishers' liveliness tokens on every call | CycloneDDS discovery (`DCPSPublication`) and `ros_discovery_info`, read locally | rmw's graph cache, read locally |
+| Source | the router, asked for the endpoints' liveliness tokens on every call | CycloneDDS discovery (`DCPSPublication`) and `ros_discovery_info`, read locally | rmw's graph cache, read locally |
 | A remote publisher that went away | gone on the next call | listed until its participant's lease expires | on `rmw_cyclonedds_cpp`, listed until the lease expires; on `rmw_zenoh_cpp`, gone when its token is withdrawn |
 | Right after the context opens | complete once the router answers | partial until discovery settles | partial until discovery settles |
 | Humble hosts | yes | yes | no |
@@ -121,8 +154,9 @@ Treat `.sessionUnhealthy` as a missed poll: keep the last graph and try again.
 zenoh-pico does not time out a liveliness query the router never finishes. A wire Zenoh
 call made while such a query is still pending, for up to 10 s, throws
 `.sessionUnhealthy` at once and starts nothing; after that the query is abandoned and the
-next call starts a new one. When three abandoned queries are pending, the session is
-graph-stalled: ``ROS2Context/topicGraph()`` throws `.sessionUnhealthy` at once and
+next call starts a new one. ``ROS2Context/graph()`` and ``ROS2Context/topicGraph()`` count
+separately. When three abandoned queries of one of them are pending, the session is
+graph-stalled: that call throws `.sessionUnhealthy` at once and
 ``ROS2Context/isConnected`` is `false` until the context is rebuilt, while publishers
 and subscriptions keep working. A watchdog that rebuilds the context when
 `isConnected` turns false therefore also recovers a stalled graph.

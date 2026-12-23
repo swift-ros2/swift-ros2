@@ -407,6 +407,12 @@ final class MockRclClient: RclClientProtocol, @unchecked Sendable {
     var createNodeShouldThrow: TransportError?
     /// What `graphPublishers(node:)` returns.
     var graphRecords: [RclGraphPublisherRecord] = []
+    /// What `graphServiceServers(node:)` returns.
+    var graphServers: [GraphServiceServer] = []
+    /// Thrown by `graphServiceServers(node:)` instead of returning `graphServers`.
+    var graphServiceServersShouldThrow: (any Error)?
+    /// The node of each `graphServiceServers(node:)` call, in call order.
+    private(set) var graphServiceQueryNodes: [MockRclNode] = []
     /// Thrown by `graphPublishers(node:)` instead of returning `graphRecords`.
     var graphPublishersShouldThrow: (any Error)?
     /// Test hook: runs inside `graphPublishers(node:)` before it returns — lets
@@ -738,6 +744,14 @@ final class MockRclClient: RclClientProtocol, @unchecked Sendable {
         return try sync { () -> Result<[RclGraphPublisherRecord], any Error> in
             if let e = graphPublishersShouldThrow { return .failure(e) }
             return .success(graphRecords)
+        }.get()
+    }
+
+    func graphServiceServers(node: any RclNodeHandle) throws -> [GraphServiceServer] {
+        try sync { () -> Result<[GraphServiceServer], any Error> in
+            if let n = node as? MockRclNode { graphServiceQueryNodes.append(n) }
+            if let e = graphServiceServersShouldThrow { return .failure(e) }
+            return .success(graphServers)
         }.get()
     }
 }

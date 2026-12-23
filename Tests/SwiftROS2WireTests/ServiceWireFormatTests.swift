@@ -248,4 +248,24 @@ final class ServiceWireFormatTests: XCTestCase {
         XCTAssertEqual(names.requestTopic, "rq/ios/triggerRequest")
         XCTAssertEqual(names.replyTopic, "rr/ios/triggerReply")
     }
+
+    // MARK: - Reading a service back from DDS names
+
+    func testServiceNameAndTypeReadBackFromTheReplyTopic() {
+        for (service, type) in [
+            ("/gt/dock", "std_srvs/srv/Trigger"),
+            ("/fibonacci/_action/send_goal", "example_interfaces/action/Fibonacci_SendGoal"),
+        ] {
+            let names = DDSWireCodec().serviceTopicNames(serviceName: service, serviceTypeName: type)
+            XCTAssertEqual(DDSWireCodec.serviceName(replyTopic: names.replyTopic), service)
+            XCTAssertNil(DDSWireCodec.serviceName(replyTopic: names.requestTopic))
+            XCTAssertEqual(TypeNameConverter.toROSServiceTypeName(ddsResponseTypeName: names.replyTypeName), type)
+        }
+        for topic in ["rr/Reply", "rr/dock", "rt/dockReply", "Reply", ""] {
+            XCTAssertNil(DDSWireCodec.serviceName(replyTopic: topic), topic)
+        }
+        for (odd, kept) in [("pkg::Odd", "pkg/Odd"), ("_Response_", "_"), ("", "")] {
+            XCTAssertEqual(TypeNameConverter.toROSServiceTypeName(ddsResponseTypeName: odd), kept)
+        }
+    }
 }

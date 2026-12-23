@@ -1,0 +1,136 @@
+import Foundation
+import SwiftROS2
+import SwiftROS2TestSupport
+import XCTest
+
+#if !os(Windows)  // no `kill` there, and the script needs bash
+    /// `ROS2Context.graph()` beside real ROS 2 nodes: what it lists must be what the `ros2`
+    /// command line of the same host says of those nodes.
+    ///
+    /// Requires the environment `Scripts/host-graph/check.sh` sets up, which starts the nodes of
+    /// `Scripts/graph-tokens/graph_node.py` and writes the command line's report. Skips otherwise:
+    ///
+    ///     Scripts/host-graph/check.sh rmw_zenoh_cpp swift test --filter HostGraphTests
+    ///     Scripts/host-graph/check.sh rmw_cyclonedds_cpp swift test --filter HostGraphTests
+    ///
+    /// On Linux RCL builds `.dds` resolves to rcl, so the second line tests that backend there.
+    final class HostGraphTests: XCTestCase {
+        /// The JSON of `Scripts/host-graph/report.py`.
+        private struct Report: Decodable {
+            struct Publisher: Decodable {
+                let topic: String
+                let type: String
+                let node: String
+                let reliable: Bool
+                let transientLocal: Bool
+            }
+            struct Server: Decodable {
+                let name: String
+                let type: String
+                let node: String
+            }
+            struct Listed: Decodable {
+                let name: String
+                let type: String
+            }
+            struct Action: Decodable {
+                let name: String
+                let type: String
+                let servers: [String]
+            }
+            let nodes: [String]
+            let topics: [Publisher]
+            let services: [Server]
+            let listedServices: [Listed]
+            let actions: [Action]
+        }
+
+        /// One test, because it ends by ending the nodes.
+        func testTheGraphIsWhatTheCommandLineSays() async throws {
+            let environment = ProcessInfo.processInfo.environment
+            guard let path = environment["ROS2_HOST_REPORT"], !path.isEmpty else {
+                throw XCTSkip("Run through Scripts/host-graph/check.sh, which starts ROS 2 nodes to compare with")
+            }
+            let report = try JSONDecoder().decode(Report.self, from: Data(contentsOf: URL(fileURLWithPath: path)))
+            let domainId = try XCTUnwrap(environment["ROS2_HOST_DOMAIN_ID"].flatMap(Int.init))
+            let locator = environment["ROS2_HOST_LOCATOR"] ?? ""
+            let transport: TransportConfig =
+                locator.isEmpty ? .ddsMulticast(domainId: domainId) : .zenoh(locator: locator, domainId: domainId)
+            let context = try await ROS2Context(transport: transport, distro: .jazzy)
+
+            let topics = report.topics.map {
+                "\($0.topic) \($0.type) \($0.node) reliable:\($0.reliable) transientLocal:\($0.transientLocal)"
+            }.sorted()
+            let servers = report.services.map { "\($0.name) \($0.type) \($0.node)" }.sorted()
+            XCTAssertGreaterThan(servers.count, 0)
+
+            // Discovery takes a moment on DDS: poll until both lists agree, then say what differs.
+            var graph = ROS2Graph(topics: [], services: [])
+            await eventually(timeout: 15, interval: .milliseconds(200)) {
+                graph = (try? await context.graph()) ?? graph
+                return Self.topics(of: graph, ownedBy: report.nodes) == topics
+                    && Self.servers(of: graph, ownedBy: report.nodes) == servers
+            }
+            XCTAssertEqual(Self.topics(of: graph, ownedBy: report.nodes), topics)
+            XCTAssertEqual(Self.servers(of: graph, ownedBy: report.nodes), servers)
+
+            // `ros2 service list` has two names more: the ones only a client asks for.
+            let served = Set(graph.services.map { "\($0.name) \($0.typeName)" })
+            let clientsOnly = report.listedServices.filter { !served.contains("\($0.name) \($0.type)") }.map(\.name)
+            XCTAssertEqual(
+                Set(clientsOnly),
+                [
+                    "/gt34/clear", "/gt34/other_lookup/_action/send_goal", "/gt34/other_lookup/_action/get_result",
+                    "/gt34/other_lookup/_action/cancel_goal",
+                ])
+
+            // rcl_action reads the servers of an action from the publishers of its feedback, so the
+            // graph already tells them: `ros2 action info` names the same nodes.
+            let suffix = "/_action/feedback"
+            let typeSuffix = "_FeedbackMessage"
+            let actionServers = graph.topics.filter { $0.name.hasSuffix(suffix) && $0.typeName.hasSuffix(typeSuffix) }
+                .flatMap { topic in
+                    topic.publishers.map {
+                        "\(topic.name.dropLast(suffix.count)) \(topic.typeName.dropLast(typeSuffix.count)) "
+                            + Self.fullName($0.nodeNamespace, $0.nodeName)
+                    }
+                }
+            let reported = report.actions.flatMap { action in
+                action.servers.map { "\(action.name) \(action.type) \($0)" }
+            }
+            XCTAssertEqual(actionServers.sorted(), reported.sorted())
+
+            // The nodes end, and what they had leaves the graph.
+            let node = try XCTUnwrap(environment["ROS2_HOST_NODE_PID"].flatMap(Int32.init))
+            XCTAssertEqual(kill(node, SIGINT), 0)
+            await waitUntil("the ended nodes' endpoints leave the graph", interval: .milliseconds(200)) {
+                graph = (try? await context.graph()) ?? graph
+                return Self.topics(of: graph, ownedBy: report.nodes).isEmpty
+                    && Self.servers(of: graph, ownedBy: report.nodes).isEmpty
+            }
+            await context.shutdown()
+        }
+
+        private static func fullName(_ namespace: String, _ name: String) -> String {
+            namespace == "/" ? "/\(name)" : "\(namespace)/\(name)"
+        }
+
+        /// The command line's own nodes are in the graph too while it runs.
+        private static func topics(of graph: ROS2Graph, ownedBy nodes: [String]) -> [String] {
+            graph.topics.flatMap { topic in
+                topic.publishers.map { (fullName($0.nodeNamespace, $0.nodeName), $0) }.filter { nodes.contains($0.0) }
+                    .map { node, publisher in
+                        "\(topic.name) \(topic.typeName) \(node) reliable:\(publisher.reliability == .reliable) "
+                            + "transientLocal:\(publisher.durability == .transientLocal)"
+                    }
+            }.sorted()
+        }
+
+        private static func servers(of graph: ROS2Graph, ownedBy nodes: [String]) -> [String] {
+            graph.services.flatMap { service in
+                service.servers.map { fullName($0.nodeNamespace, $0.nodeName) }.filter(nodes.contains)
+                    .map { "\(service.name) \(service.typeName) \($0)" }
+            }.sorted()
+        }
+    }
+#endif

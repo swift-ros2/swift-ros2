@@ -1,0 +1,61 @@
+#!/bin/bash
+# Run the ROS 2 nodes of graph-tokens/graph_node.py on this host, write down what the `ros2`
+# command line says of them, and run a command (the tests that compare it with
+# ROS2Context.graph()) beside them.
+#
+# usage: check.sh <rmw> <command...>
+#   check.sh rmw_zenoh_cpp swift test --filter HostGraphTests
+#
+# Run it in a shell where a ROS 2 distribution is set up, with the RMW, ros2cli's node, topic,
+# service and action commands, tf2_msgs, std_srvs, sensor_msgs and nav_msgs installed. The
+# command gets, in its environment:
+#   ROS2_HOST_REPORT     the JSON file report.py wrote
+#   ROS2_HOST_LOCATOR    the locator of rmw_zenohd; empty with rmw_cyclonedds_cpp
+#   ROS2_HOST_DOMAIN_ID  the nodes' domain
+#   ROS2_HOST_NODE_PID   the process of the nodes, for a test that ends it
+set -eo pipefail
+
+rmw=${1:?usage: check.sh <rmw> <command...>}
+shift
+here=$(cd "$(dirname "$0")" && pwd)
+port=${PORT:-7547}
+work=$(mktemp -d)
+pids=()
+# SIGKILL: some versions of the router and of rclpy do not end on SIGTERM.
+cleanup() {
+  ros2 daemon stop > /dev/null 2>&1 || true
+  [ ${#pids[@]} -eq 0 ] || { kill -9 "${pids[@]}" 2> /dev/null; wait "${pids[@]}" 2> /dev/null; } || true
+  rm -rf "$work"
+}
+trap cleanup EXIT
+
+export RMW_IMPLEMENTATION=$rmw ROS_DOMAIN_ID=${ROS2_HOST_DOMAIN_ID:-79}
+export ROS2_HOST_DOMAIN_ID=$ROS_DOMAIN_ID ROS2_HOST_LOCATOR= ROS2_HOST_REPORT=$work/report.json
+if [ "$rmw" = rmw_zenoh_cpp ]; then
+  router=$(ros2 pkg prefix rmw_zenoh_cpp)/lib/rmw_zenoh_cpp/rmw_zenohd
+  ZENOH_CONFIG_OVERRIDE="listen/endpoints=[\"tcp/127.0.0.1:$port\"]" "$router" > "$work/router" 2>&1 &
+  pids+=($!)
+  export ROS2_HOST_LOCATOR=tcp/127.0.0.1:$port
+  export ZENOH_CONFIG_OVERRIDE="connect/endpoints=[\"$ROS2_HOST_LOCATOR\"]"
+  for _ in $(seq 40); do
+    (: > "/dev/tcp/127.0.0.1/$port") 2> /dev/null && break
+    sleep 0.5
+  done
+fi
+
+python3 "$here/../graph-tokens/graph_node.py" > "$work/node" 2>&1 &
+export ROS2_HOST_NODE_PID=$!
+pids+=("$ROS2_HOST_NODE_PID")
+
+# A daemon of an earlier run would answer with what it still remembers.
+ros2 daemon stop > /dev/null
+ros2 daemon start > /dev/null
+python3 "$here/report.py" /gt34/graph_node /helper > "$ROS2_HOST_REPORT" || {
+  echo "::error::no report of the ROS 2 nodes over $rmw"
+  tail -n 50 "$work"/node "$work"/router 2> /dev/null || true
+  exit 1
+}
+echo "host graph over $rmw: $(grep -c '"node"' "$ROS2_HOST_REPORT") endpoints"
+
+# The nodes' own settings must not reach the RCL backend of the tests.
+env -u ZENOH_CONFIG_OVERRIDE -u RMW_IMPLEMENTATION -u ROS_DOMAIN_ID "$@"

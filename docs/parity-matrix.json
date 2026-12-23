@@ -333,6 +333,40 @@
       }
     },
     {
+      "apiSymbol" : "ROS2Context.graph()",
+      "evidence" : "rcl_graph.c crcl_graph_service_servers (rcl_get_node_names, then rcl_get_service_names_and_types_by_node once per node name, inside the signal mask scope; a node that left meanwhile is skipped); RclClient.graphServiceServers; RclTransportSession+Graph.swift reads it with the publishers in one critical section, through the node of graph.topics. rcl lists a server by its node, so a server without a node is not listed. pure-Swift: wire Zenoh lists servers from the SS liveliness tokens, wire DDS from the DCPSPublication writers of rr/ reply topics and ros_discovery_info.",
+      "id" : "graph.services",
+      "platforms" : [
+        "iOS",
+        "Catalyst",
+        "macOS",
+        "visionOS",
+        "Linux"
+      ],
+      "pureSwift" : "supported",
+      "rcl" : "supported",
+      "severity" : "minor",
+      "typeApplicability" : "n-a",
+      "verification" : {
+        "correctness" : {
+          "value" : "HostGraphTests through Scripts/host-graph/check.sh: graph() beside rclpy nodes is what `ros2 node info`, `ros2 service list` and `ros2 action info` say (ci-rcl: Linux RCL on rmw_cyclonedds_cpp; ci: the wire transports against rmw_zenoh_cpp, rmw_cyclonedds_cpp and rmw_fastrtps_cpp); crcl-graph-loopback (ci-rcl: Catalyst under ASan on cyclonedds, and the zenoh variant via zenohd): the servers of a service and of an action, no entry for a service that has only a client, and removal after the serving context shuts down; RclTopicGraphLiveTests in-process on rmw_cyclonedds_cpp; RclTopicGraphTests (mock); pure-Swift: ZenohTopicGraphTests, ZenohEntityTokenGoldenTests (tokens of every kind captured from rmw_zenoh_cpp on five distributions), DDSTopicGraphTests (mock), and ZenohTopicGraphIntegrationTests and DDSTopicGraphIntegrationTests",
+          "verdict" : "pass"
+        },
+        "latency" : {
+          "value" : "n/a — not a data path",
+          "verdict" : "na"
+        },
+        "resource" : {
+          "value" : "n/a — not a Conduit on-device publish path",
+          "verdict" : "na"
+        },
+        "soak" : {
+          "value" : "n/a — not a streaming publish data path (or covered by corpus / publish-side soak)",
+          "verdict" : "na"
+        }
+      }
+    },
+    {
       "apiSymbol" : "ROS2Node service server",
       "evidence" : "rcl_service.c crcl_service_create gated on crcl_srv_registry_lookup (12 bundled srv types, crcl_srv_registry.c); no byte-seam fallback for services. Wire path serves any ROS2ServiceType Non-bundled (arbitrary-type) services deferred-by-decision — no consumer (Conduit is a publisher); the pure-Swift wire path serves any ROS2ServiceType; a route-b raw-CDR fallback would require request/response GUID correlation for no current need (design 2026-06-13 §9 non-goal). Bundled types fully supported.",
       "id" : "service.server",

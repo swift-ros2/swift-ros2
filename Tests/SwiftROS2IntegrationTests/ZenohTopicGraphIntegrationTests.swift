@@ -5,12 +5,12 @@ import SwiftROS2Messages
 import SwiftROS2TestSupport
 import XCTest
 
-/// `ROS2Context.topicGraph()` over wire Zenoh through a real router: a second context
-/// sees the first context's publishers, with their QoS, node and ROS type, including an
-/// action server's hidden feedback and status topics.
+/// `ROS2Context.graph()` and `topicGraph()` over wire Zenoh through a real router: a second
+/// context sees the first context's publishers, with their QoS, node and ROS type, and its
+/// service servers, including an action server's hidden topics and services.
 ///
 /// Requires `ZENOH_ROUTER` (for example `tcp/127.0.0.1:7447`). Skips otherwise. Runs on
-/// domain 73, which no other test uses, so the graph holds only this test's publishers.
+/// domain 73, which no other test uses, so the graph holds only this test's endpoints.
 final class ZenohTopicGraphIntegrationTests: XCTestCase {
     private static let domainId = 73
 
@@ -23,7 +23,7 @@ final class ZenohTopicGraphIntegrationTests: XCTestCase {
         }
     }
 
-    func testSecondContextSeesPublishersWithQoSNodeAndType() async throws {
+    func testSecondContextSeesPublishersAndServersWithNodeAndType() async throws {
         guard let router = ProcessInfo.processInfo.environment["ZENOH_ROUTER"], !router.isEmpty else {
             throw XCTSkip("Set ZENOH_ROUTER to run this test (for example tcp/127.0.0.1:7447)")
         }
@@ -38,6 +38,11 @@ final class ZenohTopicGraphIntegrationTests: XCTestCase {
         let bestEffort = try await node.createPublisher(StringMsg.self, topic: "chatter_be")
         let server = try await node.createActionServer(
             FibonacciAction.self, name: "fibonacci", handler: IdleFibonacciServer())
+        let reset = try await node.createService(TriggerSrv.self, name: "reset") { _ in
+            TriggerSrv.Response(success: true, message: "")
+        }
+        // A client is no server: its service is not listed.
+        let client = try await node.createClient(TriggerSrv.self, name: "elsewhere")
 
         func publisher(
             _ reliability: QoSProfile.Reliability, _ durability: QoSProfile.Durability
@@ -61,26 +66,46 @@ final class ZenohTopicGraphIntegrationTests: XCTestCase {
                 publishers: publisher(.reliable, .transientLocal)),
         ]
 
-        // The router learns the tokens asynchronously: poll.
-        var seen: [TopicInfo] = []
-        await waitUntil("the observer's graph lists the publishers") {
-            seen = (try? await observerCtx.topicGraph()) ?? []
-            return seen == expected
+        func service(_ name: String, _ typeName: String) -> ServiceInfo {
+            ServiceInfo(name: name, typeName: typeName, servers: [.init(nodeName: "pub_node", nodeNamespace: "/gt")])
         }
-        XCTAssertEqual(seen, expected)
+        let expectedGraph = ROS2Graph(
+            topics: expected,
+            services: [
+                service("/gt/fibonacci/_action/cancel_goal", "action_msgs/srv/CancelGoal"),
+                service("/gt/fibonacci/_action/get_result", "example_interfaces/action/Fibonacci_GetResult"),
+                service("/gt/fibonacci/_action/send_goal", "example_interfaces/action/Fibonacci_SendGoal"),
+                service("/gt/reset", TriggerSrv.typeInfo.serviceName),
+            ])
 
-        // The publishing context lists its own publishers too.
+        // The router learns the tokens asynchronously: poll.
+        var seen = ROS2Graph(topics: [], services: [])
+        await waitUntil("the observer's graph lists the publishers and the servers") {
+            seen = (try? await observerCtx.graph()) ?? seen
+            return seen == expectedGraph
+        }
+        XCTAssertEqual(seen, expectedGraph)
+        let topics = try await observerCtx.topicGraph()
+        XCTAssertEqual(topics, expected)
+
+        // The publishing context lists its own publishers and servers too.
         let own = try await pubCtx.topicGraph()
         XCTAssertEqual(own, expected)
+        let ownGraph = try await pubCtx.graph()
+        XCTAssertEqual(ownGraph, expectedGraph)
 
-        // A shut-down context's publishers leave the graph; its own call fails.
-        _ = (reliable, latched, bestEffort, server)
+        // A shut-down context's endpoints leave the graph; its own calls fail.
+        _ = (reliable, latched, bestEffort, server, reset, client)
         await pubCtx.shutdown()
-        await waitUntil("the publishers leave the graph") {
-            ((try? await observerCtx.topicGraph()) ?? expected).isEmpty
+        await waitUntil("the publishers and the servers leave the graph") {
+            ((try? await observerCtx.graph()) ?? expectedGraph) == ROS2Graph(topics: [], services: [])
         }
         do {
             _ = try await pubCtx.topicGraph()
+            XCTFail("expected notConnected after shutdown")
+        } catch TransportError.notConnected {}
+        do {
+            _ = try await pubCtx.graph()
             XCTFail("expected notConnected after shutdown")
         } catch TransportError.notConnected {}
         await observerCtx.shutdown()

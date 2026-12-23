@@ -324,6 +324,11 @@ package protocol RclClientProtocol: Sendable {
     /// `rcl_get_publishers_info_by_topic` per name). Not thread-safe for one
     /// node: the caller serializes calls and keeps `node` alive during one.
     func graphPublishers(node: any RclNodeHandle) throws -> [RclGraphPublisherRecord]
+
+    /// Every service server in `node`'s view of the ROS graph (`rcl_get_node_names`, then
+    /// `rcl_get_service_names_and_types_by_node` per node), under the rules of
+    /// ``graphPublishers(node:)``.
+    func graphServiceServers(node: any RclNodeHandle) throws -> [GraphServiceServer]
 }
 
 extension RclClientProtocol {
@@ -333,5 +338,10 @@ extension RclClientProtocol {
     /// Default: the client has no graph support.
     package func graphPublishers(node: any RclNodeHandle) throws -> [RclGraphPublisherRecord] {
         throw TransportError.unsupportedFeature("topic graph")
+    }
+
+    /// Default: the client has no graph support.
+    package func graphServiceServers(node: any RclNodeHandle) throws -> [GraphServiceServer] {
+        throw TransportError.unsupportedFeature("graph")
     }
 }

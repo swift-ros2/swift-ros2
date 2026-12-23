@@ -28,10 +28,14 @@ package final class ZenohTransportSession: TransportSession, @unchecked Sendable
     /// The source of every publisher's GID when one is passed to `init`; without it,
     /// each publisher and client gets the GID rmw_zenoh_cpp derives from its token.
     let gidManager: GIDManager?
-    /// The topic graph's liveliness queries: single flight, deadline, stalled budget.
-    let graphQueries = ZenohGraphQueries()
-    /// The `MP` tokens this session has declared and not yet undeclared.
-    let ownPublisherTokens = ZenohOwnPublisherTokens()
+    /// The liveliness queries of ``publisherEndpoints()``: single flight, deadline, stalled
+    /// budget.
+    let publisherQueries = ZenohGraphQueries()
+    /// The liveliness queries of ``graphSnapshot()``. Apart from `publisherQueries`, because
+    /// a call joins the newest query of its object whatever that query's key.
+    let snapshotQueries = ZenohGraphQueries()
+    /// The tokens of the graph this session has declared and not yet undeclared.
+    let ownTokens = ZenohOwnTokens()
 
     /// The wire mode of the open session: the configured one, Jazzy when none is
     /// configured. Set with `config` by `open(config:)`, cleared with it by `close()`.
@@ -40,18 +44,25 @@ package final class ZenohTransportSession: TransportSession, @unchecked Sendable
     package var transportType: TransportType { .zenoh }
 
     /// Whether the session can still talk to the network: the client is healthy and
-    /// the topic graph's queries have not stalled (``graphLimits``). A graph-stalled
-    /// session still publishes and delivers; this turns `false` so that a watchdog
-    /// rebuilds it.
+    /// no graph query has stalled (``graphLimits``). A graph-stalled session still
+    /// publishes and delivers; this turns `false` so that a watchdog rebuilds it.
+    ///
+    /// Every query object of the session counts here and is reset with the session:
+    /// add a new one to ``allGraphQueries``.
     package var isConnected: Bool {
-        client.isSessionHealthy() && !graphQueries.isStalled
+        client.isSessionHealthy() && !allGraphQueries.contains(where: \.isStalled)
     }
 
-    /// The deadline and the stalled-query budget of ``publisherEndpoints()``. Tests
-    /// shorten them; the defaults are ``ZenohGraphLimits/standard``.
+    private var allGraphQueries: [ZenohGraphQueries] { [publisherQueries, snapshotQueries] }
+
+    /// The deadline and the stalled-query budget of the graph's queries, which each
+    /// query object has to itself. Tests shorten them; the defaults are
+    /// ``ZenohGraphLimits/standard``.
     package var graphLimits: ZenohGraphLimits {
-        get { graphQueries.limits }
-        set { graphQueries.limits = newValue }
+        get { publisherQueries.limits }
+        set {
+            for queries in allGraphQueries { queries.limits = newValue }
+        }
     }
 
     package var sessionId: String {
@@ -74,6 +85,10 @@ package final class ZenohTransportSession: TransportSession, @unchecked Sendable
         self.gidManager = gidManager
     }
 
+    private func resetGraphQueries() {
+        for queries in allGraphQueries { queries.reset() }
+    }
+
     package func open(config: TransportConfig) async throws {
         guard config.type == .zenoh else {
             throw TransportError.invalidConfiguration("Expected Zenoh configuration, got \(config.type)")
@@ -91,8 +106,8 @@ package final class ZenohTransportSession: TransportSession, @unchecked Sendable
 
             // A publisher created or a graph call made while the previous open closed can
             // add to these after close() cleared them; start this open without that state.
-            ownPublisherTokens.removeAll()
-            graphQueries.reset()
+            ownTokens.removeAll()
+            resetGraphQueries()
             self.config = config
             self.resolvedWireMode = config.wireMode ?? .jazzy
         } catch let error as ZenohError {
@@ -131,8 +146,8 @@ package final class ZenohTransportSession: TransportSession, @unchecked Sendable
             try? token.close()
         }
 
-        ownPublisherTokens.removeAll()
-        graphQueries.reset()
+        ownTokens.removeAll()
+        resetGraphQueries()
 
         // A session that never opened, or whose open failed, has nothing to
         // close: that is a no-op, not an error.

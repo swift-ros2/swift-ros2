@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- **Services in the graph.** `ROS2Context.graph()` returns a `ROS2Graph`: `topics`, what `topicGraph()` lists, and `services`, one `ServiceInfo` per service name and type with the nodes that serve it, on wire Zenoh, wire DDS and RCL. Hidden services (parameter services, an action's three) are listed; a name only a client asks for is not. All lists come from one read. `topicGraph()` is unchanged, and an app that polls both the topics and the services polls `graph()` alone.
+- **The graph is checked against real ROS 2 in CI.** `Scripts/host-graph/check.sh` runs rclpy nodes with one endpoint of every kind, among them an action server, and `HostGraphTests` compares `graph()` with what `ros2 node info`, `ros2 topic info -v`, `ros2 service list` and `ros2 action info` say of them, over `rmw_zenoh_cpp`, `rmw_cyclonedds_cpp` and `rmw_fastrtps_cpp` on Jazzy, and on Linux RCL.
+
 ### Fixed
 
 - **Android builds need NDK r30, and the README and the CI now use it.** With NDK r27c, which the CI built with and the README allowed ("NDK ≥ r27"), the package compiles and nothing starts on a device: `libswiftCore.so` and `libswift_Concurrency.so` of the Swift 6.4.2 Android SDK call `std::__ndk1::__hash_memory`, which the `libc++_shared.so` of r27c does not export, so the loader stops with `cannot locate symbol "_ZNSt6__ndk113__hash_memoryEPKvm"`. The libc++ of r30 exports it. No source change. With r30 the package's tests ran on Android for the first time (x86_64 emulator; Android 9, Android 15, and Android 15 with 16 KB pages): 806 tests, no failure, including the tests that talk to a Zenoh router.

@@ -35,6 +35,18 @@ final class ZenohTopicGraphTests: XCTestCase {
             nodeNamespace: "/gt")
     }
 
+    private func makeActionServer(_ session: ZenohTransportSession) throws -> any TransportActionServer {
+        try session.createActionServer(
+            name: "/fibonacci", actionTypeName: "example_interfaces/action/Fibonacci",
+            roleTypeHashes: ActionRoleTypeHashes(
+                sendGoalRequest: nil, sendGoalResponse: nil, cancelGoalRequest: nil, cancelGoalResponse: nil,
+                getResultRequest: nil, getResultResponse: nil, feedbackMessage: nil, statusArray: nil),
+            qos: .default,
+            handlers: TransportActionServerHandlers(
+                onSendGoal: { _, _ in (true, 0, 0) }, onCancelGoal: { _ in Data() },
+                onGetResult: { _ in GetResultAck(status: 4, resultCDR: Data()) }))
+    }
+
     private func ownChatter(_ qos: (TransportQoS.Reliability, TransportQoS.Durability) = (.reliable, .volatile))
         -> GraphPublisherEndpoint
     {
@@ -183,15 +195,7 @@ final class ZenohTopicGraphTests: XCTestCase {
         client.livelinessEchoesOwnTokens = false
         let (session, _) = try await openSession(client)
         defer { try? session.close() }
-        let server = try session.createActionServer(
-            name: "/fibonacci", actionTypeName: "example_interfaces/action/Fibonacci",
-            roleTypeHashes: ActionRoleTypeHashes(
-                sendGoalRequest: nil, sendGoalResponse: nil, cancelGoalRequest: nil, cancelGoalResponse: nil,
-                getResultRequest: nil, getResultResponse: nil, feedbackMessage: nil, statusArray: nil),
-            qos: .default,
-            handlers: TransportActionServerHandlers(
-                onSendGoal: { _, _ in (true, 0, 0) }, onCancelGoal: { _ in Data() },
-                onGetResult: { _ in GetResultAck(status: 4, resultCDR: Data()) }))
+        let server = try makeActionServer(session)
 
         let endpoints = try await session.publisherEndpoints()
         XCTAssertEqual(
@@ -248,6 +252,132 @@ final class ZenohTopicGraphTests: XCTestCase {
         defer { try? session.close() }
         let endpoints = try await session.publisherEndpoints()
         XCTAssertEqual(endpoints, [])
+    }
+
+    // MARK: - The whole graph
+
+    private let remoteDock =
+        "@ros2_lv/0/bb22/3/20/SS/%/%gt/base/%gt%dock/std_srvs::srv::dds_::Trigger_/RIHS01_00/::,10:,:,:,,"
+
+    func testGraphSnapshotReadsPublishersAndServiceServersWithOneQueryOnTheDomain() async throws {
+        let (session, client) = try await openSession(domainId: 7)
+        defer { try? session.close() }
+        client.remoteLivelinessTokens =
+            [
+                remoteChatter, remoteDock,
+                "@ros2_lv/0/bb22/3/3/NN/%/%gt/base",
+                "@ros2_lv/0/cc/1/2/MS/%/%/n/%chatter/std_msgs::msg::dds_::String_/::,10:,:,:,,",
+                "@ros2_lv/0/cc/1/3/SC/%/%/n/%gt%undock/std_srvs::srv::dds_::Trigger_/::,10:,:,:,,",
+                "@ros2_lv/0/cc/1/4/SS/%/%/n/%broken/std_srvs::srv::dds_::Trigger_/garbage",
+            ].map { $0.replacingOccurrences(of: "@ros2_lv/0/", with: "@ros2_lv/7/") } + [remoteMap]
+
+        let graph = try await session.graphSnapshot()
+
+        XCTAssertEqual(client.livelinessGets, ["@ros2_lv/7/**"])
+        XCTAssertEqual(graph.publishers.map(\.topicName), ["/chatter"])
+        // Neither the client of /gt/undock nor the token that does not parse.
+        XCTAssertEqual(
+            graph.serviceServers,
+            [
+                GraphServiceServer(
+                    serviceName: "/gt/dock", typeName: "std_srvs/srv/Trigger", nodeName: "base", nodeNamespace: "/gt")
+            ])
+        let publishers = try await session.publisherEndpoints()
+        XCTAssertEqual(publishers, graph.publishers)
+    }
+
+    /// A service server of this session, and an action server's three services, are listed
+    /// whether or not the router echoes their tokens, and leave with them.
+    func testOwnServiceServersAreListedUntilTheyClose() async throws {
+        for echoes in [true, false] {
+            let client = MockZenohClient()
+            client.livelinessEchoesOwnTokens = echoes
+            let (session, _) = try await openSession(client)
+            defer { try? session.close() }
+            let service = try session.createServiceServer(
+                name: "/gt/reset", serviceTypeName: "std_srvs/srv/Trigger", requestTypeHash: nil,
+                responseTypeHash: nil, serviceTypeHash: nil, qos: .default, nodeName: "base", nodeNamespace: "/gt",
+                handler: { _ in Data() })
+            let action = try makeActionServer(session)
+
+            var graph = try await session.graphSnapshot()
+            XCTAssertEqual(
+                Set(graph.serviceServers.map { "\($0.serviceName) \($0.typeName)" }),
+                [
+                    "/gt/reset std_srvs/srv/Trigger",
+                    "/fibonacci/_action/send_goal example_interfaces/action/Fibonacci_SendGoal",
+                    "/fibonacci/_action/cancel_goal action_msgs/srv/CancelGoal",
+                    "/fibonacci/_action/get_result example_interfaces/action/Fibonacci_GetResult",
+                ], "echoes: \(echoes)")
+            XCTAssertEqual(graph.serviceServers.count, 4)
+            XCTAssertEqual(graph.serviceServers.first { $0.serviceName == "/gt/reset" }?.nodeName, "base")
+            XCTAssertEqual(graph.serviceServers.first { $0.serviceName == "/gt/reset" }?.nodeNamespace, "/gt")
+            // The servers' tokens do not reach the topic graph.
+            let publishers = try await session.publisherEndpoints()
+            XCTAssertEqual(
+                Set(publishers.map(\.topicName)), ["/fibonacci/_action/feedback", "/fibonacci/_action/status"])
+
+            try service.close()
+            try action.close()
+            graph = try await session.graphSnapshot()
+            XCTAssertEqual(graph, GraphSnapshot(), "echoes: \(echoes)")
+        }
+    }
+
+    /// The two graph calls ask on different keys: neither joins the other's query, and each
+    /// has its own answer.
+    func testGraphSnapshotDoesNotJoinAQueryForThePublishers() async throws {
+        let (session, client) = try await openSession()
+        defer { try? session.close() }
+        client.livelinessGetHolds = true
+
+        async let publishers = session.publisherEndpoints()
+        await waitUntil { client.heldLivelinessQueries.count == 1 }
+        async let graph = session.graphSnapshot()
+        await waitUntil { client.heldLivelinessQueries.count == 2 }
+        XCTAssertEqual(client.livelinessGets, ["@ros2_lv/0/*/*/*/MP/**", "@ros2_lv/0/**"])
+
+        for token in [remoteChatter, remoteDock] {
+            client.heldLivelinessQueries[1].reply(ZenohSample(keyExpr: token, payload: Data(), attachment: nil))
+        }
+        for query in client.heldLivelinessQueries { query.finish() }
+        let (none, whole) = try await (publishers, graph)
+        XCTAssertEqual(none, [])
+        XCTAssertEqual(whole.publishers.map(\.topicName), ["/chatter"])
+        XCTAssertEqual(whole.serviceServers.map(\.serviceName), ["/gt/dock"])
+    }
+
+    /// Either call can stall the session, `isConnected` reports it whichever did, the other
+    /// call goes on, and close() resets both.
+    func testEachQueryObjectCountsForTheSessionsHealthAndIsReset() async throws {
+        let calls: [(String, @Sendable (ZenohTransportSession) async throws -> Void)] = [
+            ("publisherEndpoints", { _ = try await $0.publisherEndpoints() }),
+            ("graphSnapshot", { _ = try await $0.graphSnapshot() }),
+        ]
+        for (index, (name, call)) in calls.enumerated() {
+            let (session, client) = try await openSession()
+            session.graphLimits = ZenohGraphLimits(
+                deadline: .milliseconds(50), abandonAfter: .milliseconds(100), stallCap: 1)
+            client.livelinessGetHolds = true
+            await assertSessionUnhealthy { try await call(session) }
+            XCTAssertTrue(session.isConnected, name)
+            try await Task.sleep(for: .milliseconds(150))
+            await assertSessionUnhealthy { try await call(session) }
+            XCTAssertFalse(session.isConnected, name)
+
+            client.livelinessGetHolds = false
+            do {
+                try await calls[1 - index].1(session)
+            } catch {
+                XCTFail("\(name) stalled the other call: \(error)")
+            }
+
+            try session.close()
+            try await session.open(config: .zenoh(locator: "tcp/127.0.0.1:7447", domainId: 0, connectionTimeout: 1))
+            XCTAssertTrue(session.isConnected, name)
+            try await call(session)
+            try session.close()
+        }
     }
 
     // MARK: - Deadline, single flight, stalled budget

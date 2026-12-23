@@ -259,8 +259,9 @@ extension ZenohTransportSession: NodeScopedSession {
         )
     }
 
-    /// Declare a liveliness token. A publisher (`MP`) token joins the session's own-token
-    /// set once declared, and leaves it when the returned handle is closed.
+    /// Declare a liveliness token. One the graph lists (``ZenohOwnTokens/isListed(_:)``)
+    /// joins the session's own-token set once declared, and leaves it when the returned
+    /// handle is closed.
     func declareToken(_ tokenKeyExpr: String) throws -> any ZenohLivelinessTokenHandle {
         let handle: any ZenohLivelinessTokenHandle
         do {
@@ -269,9 +270,9 @@ extension ZenohTransportSession: NodeScopedSession {
             throw TransportError.subscriberCreationFailed(
                 error.localizedDescription ?? "declareLivelinessToken failed")
         }
-        guard ZenohOwnPublisherTokens.isPublisherToken(tokenKeyExpr) else { return handle }
-        ownPublisherTokens.insert(tokenKeyExpr)
-        return ZenohTrackedLivelinessToken(handle, keyExpr: tokenKeyExpr, owner: ownPublisherTokens)
+        guard ZenohOwnTokens.isListed(tokenKeyExpr) else { return handle }
+        ownTokens.insert(tokenKeyExpr)
+        return ZenohTrackedLivelinessToken(handle, keyExpr: tokenKeyExpr, owner: ownTokens)
     }
 
     // MARK: - Internal lock helpers

@@ -116,6 +116,41 @@ final class RclTopicGraphTests: XCTestCase {
             ])
     }
 
+    func testGraphSnapshotReadsPublishersAndServersThroughTheGraphNode() async throws {
+        let client = MockRclClient()
+        client.graphRecords = [record("/chatter")]
+        client.graphServers = [
+            GraphServiceServer(
+                serviceName: "/gt/dock", typeName: "std_srvs/srv/Trigger", nodeName: "base", nodeNamespace: "/gt")
+        ]
+        let session = try await openSession(client)
+
+        let graph = try await session.graphSnapshot()
+        let publishers = try await session.publisherEndpoints()
+
+        XCTAssertEqual(graph.publishers, publishers)
+        XCTAssertEqual(graph.serviceServers, client.graphServers)
+        XCTAssertEqual(client.nodesCreated.map(\.name), ["_swift_ros2_graph"])
+        let graphNode = try XCTUnwrap(client.nodeHandles.first)
+        XCTAssertTrue(client.graphServiceQueryNodes.allSatisfy { $0 === graphNode })
+        XCTAssertEqual(client.graphServiceQueryNodes.count, 1, "publisherEndpoints() must not ask for services")
+    }
+
+    func testAFailedServiceQueryFailsTheSnapshot() async throws {
+        let client = MockRclClient()
+        client.graphRecords = [record("/chatter")]
+        client.graphServiceServersShouldThrow = TransportError.sessionUnhealthy("rcl graph query failed: boom")
+        let session = try await openSession(client)
+        do {
+            _ = try await session.graphSnapshot()
+            XCTFail("expected sessionUnhealthy")
+        } catch TransportError.sessionUnhealthy(let message) {
+            XCTAssertTrue(message.contains("boom"), message)
+        }
+        let publishers = try await session.publisherEndpoints()
+        XCTAssertEqual(publishers.map(\.topicName), ["/chatter"])
+    }
+
     func testFirstCallCreatesOneGraphNodeAndLaterCallsReuseIt() async throws {
         let client = MockRclClient()
         let session = try await openSession(client)
