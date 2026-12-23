@@ -90,6 +90,20 @@ let map = try await node.createSubscription(
 
 The query ends as soon as every cache has answered, so a longer time costs nothing while they do. If one never answers, the subscription delivers nothing until the time is over. The option has no effect on DDS and RCL, and none on a volatile subscription.
 
+### Raw messages
+
+`createRawSubscription` (3.4 and later) subscribes to a topic by the name of its type, for a type the app has no Swift code for: to measure the topic, to record it, or to decode later. Every message arrives as a `ROS2RawMessage`: its serialized bytes with their CDR header, and the time it was received.
+
+```swift
+let log = try await node.createRawSubscription(
+    topic: "/behavior_tree_log", typeName: "nav2_msgs/msg/BehaviorTreeLog"
+) { message in
+    meter.add(bytes: message.size, at: message.receivedAt)   // on the transport's receive thread
+}
+```
+
+The handler must not block: on wire Zenoh about 3 s can cost the session. There is no stream, no `.latestOnly` and no decoding here; `message.decode(as: Imu.self)` decodes on the caller's thread, with the schema of the context's distribution. Without a `typeHash:` the subscription takes every version of the type. On DDS a subscription that asks for more than a publisher offers gets nothing, silently, so take the QoS from [`graph()`](#graph). The names of the types come from there too.
+
 ### Graph
 
 `ROS2Context.graph()` (3.4 and later) returns a snapshot of the context's ROS domain: `topics`, the published topics that `topicGraph()` lists, and `services`, every service that has a server, with its ROS type and the nodes that serve it.
@@ -224,7 +238,7 @@ Qualifiers:
 
 ## API stability
 
-2.0.0 opened the [SemVer](https://semver.org/spec/v2.0.0.html) contract that 1.0.0 inaugurated, and 3.x continues it: no minor or patch release breaks the public API; breaking changes require a major bump. The frozen 3.x surface covers the products of this package: `ROS2Context`, `ROS2Node`, `ROS2Publisher`, `ROS2Subscription`, `ROS2Service`, `ROS2Client`, `ROS2ActionServer`, `ROS2ActionClient`, `QoSProfile`, `TransportConfig`, the 3.1 additions `SubscriptionDelivery`, `TopicInfo`, `EndpointQoS` and `ActionWrappedResult`, the 3.4 additions `ROS2Graph`, `ServiceInfo` and `SubscriptionOptions`, and the public `SwiftROS2Wire` / `SwiftROS2Transport` types (the transport sessions, the RCL client and the action transport plumbing are `package`, not part of it). Message types follow [swift-ros2-common-interfaces](https://github.com/swift-ros2/swift-ros2-common-interfaces)' own 1.x contract, and the CDR codec and protocols follow [swift-ros2-rosidl](https://github.com/swift-ros2/swift-ros2-rosidl)'s. Retiring the internal wire fallback per platform in minors is non-breaking. See [`MIGRATION.md`](MIGRATION.md) for the 2.x → 3.0 split (including the API removed before the 3.0 freeze and the changes ROS 2 tools see on the wire), the 1.x → 2.0 wire-client removal and the internal-plumbing demotions made at the 1.0 cut. New ROS 2 distributions are added to `ROS2Distro` in minor releases (the yearly May release), so code that switches over `ROS2Distro` must include a `default` branch.
+2.0.0 opened the [SemVer](https://semver.org/spec/v2.0.0.html) contract that 1.0.0 inaugurated, and 3.x continues it: no minor or patch release breaks the public API; breaking changes require a major bump. The frozen 3.x surface covers the products of this package: `ROS2Context`, `ROS2Node`, `ROS2Publisher`, `ROS2Subscription`, `ROS2Service`, `ROS2Client`, `ROS2ActionServer`, `ROS2ActionClient`, `QoSProfile`, `TransportConfig`, the 3.1 additions `SubscriptionDelivery`, `TopicInfo`, `EndpointQoS` and `ActionWrappedResult`, the 3.4 additions `ROS2Graph`, `ServiceInfo`, `SubscriptionOptions`, `ROS2RawSubscription` and `ROS2RawMessage`, and the public `SwiftROS2Wire` / `SwiftROS2Transport` types (the transport sessions, the RCL client and the action transport plumbing are `package`, not part of it). Message types follow [swift-ros2-common-interfaces](https://github.com/swift-ros2/swift-ros2-common-interfaces)' own 1.x contract, and the CDR codec and protocols follow [swift-ros2-rosidl](https://github.com/swift-ros2/swift-ros2-rosidl)'s. Retiring the internal wire fallback per platform in minors is non-breaking. See [`MIGRATION.md`](MIGRATION.md) for the 2.x → 3.0 split (including the API removed before the 3.0 freeze and the changes ROS 2 tools see on the wire), the 1.x → 2.0 wire-client removal and the internal-plumbing demotions made at the 1.0 cut. New ROS 2 distributions are added to `ROS2Distro` in minor releases (the yearly May release), so code that switches over `ROS2Distro` must include a `default` branch.
 
 ## Features
 
@@ -232,6 +246,7 @@ Qualifiers:
 - **No mandatory `rcl` toolchain.** Apple downloads prebuilt xcframeworks (including the RCL variants); Linux uses a system ROS 2 install for RCL; the wire path needs no ROS 2 install at all (Windows resolves CycloneDDS via `vcpkg`; Android is Zenoh-only).
 - **Swift-native API.** `async`/`await` everywhere, `AsyncStream` subscriptions, `Sendable`, structured concurrency, no opaque pointer juggling above the FFI seam.
 - **Latest-only delivery** — `delivery: .latestOnly` keeps only the newest message and runs the handler on the subscription's own queue, so a slow handler of large messages never blocks the transport or piles up memory; the `handler:` overload attaches the handler before the first sample can arrive, transient-local replays included. See [Subscription delivery](#subscription-delivery).
+- **Raw messages** — `createRawSubscription` delivers the serialized messages of a topic by the name of its type, without a Swift type for it. See [Raw messages](#raw-messages).
 - **Graph** — `ROS2Context.graph()` lists the domain's published topics with their ROS types and each publisher's QoS and node, and the services with their types and servers, over wire Zenoh, wire DDS and RCL; `topicGraph()` lists the topics alone. See [Graph](#graph) and [Topic graph](#topic-graph).
 - **Multi-distro.** Humble, Jazzy, Kilted, Lyrical, Rolling — select via `ROS2Distro` (Zenoh defaults to Jazzy). Every entity sends and receives its type with the layout and type hash of the context's `distro`: the node asks the type for `typeInfo(for: distro)` and builds its CDR codecs with `CDREncoder(distro:)` / `CDRDecoder(data:distro:)`. That covers schema differences after Humble (e.g. `sensor_msgs/Range.variance`) and, with types generated by swift-ros2-rosidl 1.1 or later, fields and hashes that differ among Jazzy and later distributions (a field Lyrical adds goes out on Lyrical and Rolling only, with the Lyrical hash).
 - **Standard messages in their own package.** The `sensor_msgs`, `geometry_msgs`, `std_msgs`, `tf2_msgs`, … Swift types live in [swift-ros2-common-interfaces](https://github.com/swift-ros2/swift-ros2-common-interfaces), on the pure-Swift XCDR v1 encoder + decoder from [swift-ros2-rosidl](https://github.com/swift-ros2/swift-ros2-rosidl).

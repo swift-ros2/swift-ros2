@@ -303,6 +303,12 @@ public struct ZenohWireCodec: Sendable {
         return "_anyke;_max=\(maxSamples)"
     }
 
+    // MARK: - Subscriptions Without a Type Hash
+
+    /// The hash in the `MS` token of a subscription that takes every version of its type. A
+    /// token has no wildcards, and from Jazzy on rmw_zenoh_cpp rejects one without a hash.
+    package static let unknownTypeHash = "RIHS01_" + String(repeating: "0", count: 64)
+
     // MARK: - Buffer Endpoints (Lyrical and later)
 
     /// The liveliness-token component of a CPU-only buffer-aware subscription: a

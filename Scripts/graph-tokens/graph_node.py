@@ -10,12 +10,14 @@ action server and an action client. `/helper`, in the root namespace, serves the
 `/gt34/reset` as `/gt34/graph_node` and a service of its own. The action is
 `tf2_msgs/action/LookupTransform`, because every ros-base installation has it.
 
-`--latched-bytes N` adds a publisher of `/gt34/cloud_map`, which latches one `PointCloud2` with N
-bytes of data, for the tests that read what a real publisher has cached. `record.sh` does not
-ask for it.
+`--latched-bytes N` adds what the tests that subscribe to a real host need; `record.sh` does not
+ask for it. `/gt34/cloud_map` latches one `PointCloud2` with N bytes of data. `/gt34/image` and
+`/gt34/footprint` are published five times a second, and so is `/gt34/subscribers`: what this
+host knows of the subscriptions of those three, as `ros2 topic info -v` says it, in JSON.
 """
 
 import argparse
+import json
 from array import array
 
 import rclpy
@@ -24,9 +26,9 @@ from rclpy.executors import SingleThreadedExecutor
 from rclpy.node import Node
 from rclpy.qos import DurabilityPolicy, QoSProfile, ReliabilityPolicy
 
-from geometry_msgs.msg import PoseWithCovarianceStamped
+from geometry_msgs.msg import Point32, PolygonStamped, PoseWithCovarianceStamped
 from nav_msgs.msg import OccupancyGrid
-from sensor_msgs.msg import LaserScan, PointCloud2
+from sensor_msgs.msg import Image, LaserScan, PointCloud2
 from std_msgs.msg import String
 from std_srvs.srv import Empty, Trigger
 from tf2_msgs.action import LookupTransform
@@ -34,6 +36,36 @@ from tf2_msgs.action import LookupTransform
 RELIABLE = QoSProfile(depth=7)
 LATCHED = QoSProfile(depth=1, durability=DurabilityPolicy.TRANSIENT_LOCAL)
 BEST_EFFORT = QoSProfile(depth=5, reliability=ReliabilityPolicy.BEST_EFFORT)
+
+
+def publish_for_subscribers(node):
+    """The live topics and the report of who subscribes to them."""
+    image = Image(height=100, width=100, encoding="rgb8", step=300, data=array("B", bytes(30000)))
+    image.header.frame_id = "camera"
+    footprint = PolygonStamped()
+    footprint.header.frame_id = "base_link"
+    footprint.polygon.points = [Point32(x=0.5, y=0.25, z=0.0)]
+    images = node.create_publisher(Image, "image", BEST_EFFORT)
+    footprints = node.create_publisher(PolygonStamped, "footprint", RELIABLE)
+    subscribers = node.create_publisher(String, "subscribers", RELIABLE)
+
+    def publish():
+        images.publish(image)
+        footprints.publish(footprint)
+        report = [
+            {
+                "topic": topic,
+                "type": info.topic_type,
+                "node": f"{info.node_namespace.rstrip('/')}/{info.node_name}",
+                "reliable": info.qos_profile.reliability == ReliabilityPolicy.RELIABLE,
+                "transientLocal": info.qos_profile.durability == DurabilityPolicy.TRANSIENT_LOCAL,
+            }
+            for topic in ("/gt34/cloud_map", "/gt34/image", "/gt34/footprint")
+            for info in node.get_subscriptions_info_by_topic(topic)
+        ]
+        subscribers.publish(String(data=json.dumps(report)))
+
+    node.create_timer(0.2, publish)
 
 
 def main():
@@ -60,6 +92,7 @@ def main():
         data = array("B", (bytes(range(251)) * (latched_bytes // 251 + 1))[:latched_bytes])
         cloud = PointCloud2(height=1, width=latched_bytes, point_step=1, row_step=latched_bytes, data=data)
         node.create_publisher(PointCloud2, "cloud_map", LATCHED).publish(cloud)
+        publish_for_subscribers(node)
 
     helper = Node("helper")
     helper.create_service(Trigger, "/gt34/reset", lambda _, response: response)

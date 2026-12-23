@@ -597,10 +597,10 @@ jobs:
             bash -c 'for c in HostSubscriptionTests HostGraphTests; do swift test --skip-build --filter $c; done' \
             2>&1 | tee /tmp/host-graph.log || true
           # A skipped test is a success for XCTest, so the tests have to have passed.
-          grep -q "testALargeLatchedMessageArrives' passed" /tmp/host-graph.log \
-            || { echo "::error::A 20 MB latched message did not arrive whole on rcl"; exit 1; }
-          grep -q "testTheGraphIsWhatTheCommandLineSays' passed" /tmp/host-graph.log \
-            || { echo "::error::ROS2Context.graph() differs from the ros2 command line on rcl"; exit 1; }
+          for test in testALargeLatchedMessageArrives testMessagesOfTypesKnownByNameArrive \
+            testTheGraphIsWhatTheCommandLineSays; do
+            grep -q "$test' passed" /tmp/host-graph.log || { echo "::error::$test did not pass on rcl"; exit 1; }
+          done
 
       # Loopback smokes on each rmw. The unit tests above drive both rmw from
       # one test process; these run the shipped executables against the

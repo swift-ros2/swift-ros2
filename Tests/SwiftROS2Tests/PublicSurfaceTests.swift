@@ -63,6 +63,29 @@ final class PublicSurfaceTests: XCTestCase {
         XCTAssertEqual(SubscriptionOptions(), SubscriptionOptions(historyTimeout: .seconds(5)))
     }
 
+    /// 3.4: raw subscriptions, with the defaults and with everything given; compile-only.
+    func testRawSubscriptionSurfaceCompiles() {
+        let subscribe: (ROS2Node) async throws -> Void = { node in
+            let scan: ROS2RawSubscription = try await node.createRawSubscription(
+                topic: "scan", typeName: "sensor_msgs/msg/LaserScan"
+            ) { (message: ROS2RawMessage) in
+                let _: (Data, Int, ContinuousClock.Instant, ROS2Distro) = (
+                    message.data, message.size, message.receivedAt, message.distro
+                )
+            }
+            let _: (String, String) = (scan.topic, scan.typeName)
+            scan.cancel()
+            _ = try await node.createRawSubscription(
+                topic: "status", typeName: GoalStatusArray.typeInfo.typeName,
+                typeHash: GoalStatusArray.typeInfo.typeHash,
+                qos: .latched, options: SubscriptionOptions(historyTimeout: .seconds(30))
+            ) { message in
+                _ = try? message.decode(as: GoalStatusArray.self)
+            }
+        }
+        _ = subscribe
+    }
+
     func testUmbrellaReexportsRosidl() throws {
         let encoder = CDREncoder()
         encoder.writeEncapsulationHeader()

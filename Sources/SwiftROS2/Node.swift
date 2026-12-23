@@ -166,31 +166,70 @@ public final class ROS2Node: @unchecked Sendable {
             subscription?.receivePayload(data)
         }
 
-        let transportSub: any TransportSubscriber
-        if let scoped = session as? NodeScopedSession {
-            transportSub = try scoped.createSubscriber(
-                topic: fullTopic,
-                typeName: typeInfo.typeName,
-                typeHash: effectiveTypeHash,
-                qos: transportQoS,
-                nodeName: name,
-                nodeNamespace: namespace,
-                options: options.transportOptions,
-                handler: handler
-            )
-        } else {
-            transportSub = try session.createSubscriber(
-                topic: fullTopic,
-                typeName: typeInfo.typeName,
-                typeHash: effectiveTypeHash,
-                qos: transportQoS,
-                handler: handler
-            )
-        }
-
+        let transportSub = try makeTransportSubscriber(
+            topic: fullTopic, typeName: typeInfo.typeName, typeHash: effectiveTypeHash, qos: transportQoS,
+            options: options.transportOptions, handler: handler)
         subscription.setTransportSubscriber(transportSub)
         append(subscription)
         return subscription
+    }
+
+    /// Creates a subscription that delivers every message of `topic` as its serialized bytes,
+    /// for a topic whose type is known by name only: to measure it, to record it, or to decode
+    /// the messages it needs later.
+    ///
+    /// The handler runs on the transport's receive thread and must not block: on wire Zenoh,
+    /// about 3 s can cost the session. Let it count, or keep what it wants, and decode on a
+    /// queue of your own with ``ROS2RawMessage/decode(as:)``.
+    ///
+    /// Like every subscription it only receives from publishers whose QoS it accepts; on DDS
+    /// one that asks for more than they offer gets nothing, silently. ``ROS2Context/graph()``
+    /// says what they offer.
+    ///
+    /// - Parameters:
+    ///   - topic: Topic name (can be relative to node namespace)
+    ///   - typeName: The type of the topic's messages, as `package/msg/Name`. With a name of
+    ///     another form nothing arrives.
+    ///   - typeHash: The type's hash (`RIHS01_…`), to take only messages of exactly this version
+    ///     of the type. Without it the subscription takes every version. Only wire Zenoh tells
+    ///     them apart, from Jazzy on.
+    ///   - qos: Quality of Service profile
+    ///   - options: Settings that are not QoS
+    ///   - handler: Called with every message
+    /// - Throws: ``TransportError/unsupportedFeature(_:)`` on RCL over `rmw_zenoh_cpp`, for a
+    ///   type whose support is not in the build.
+    public func createRawSubscription(
+        topic: String, typeName: String, typeHash: String? = nil, qos: QoSProfile = .sensorData,
+        options: SubscriptionOptions = SubscriptionOptions(),
+        handler: @escaping @Sendable (ROS2RawMessage) -> Void
+    ) async throws -> ROS2RawSubscription {
+        let fullTopic = buildFullTopic(topic)
+        let subscription = ROS2RawSubscription(
+            topic: fullTopic, typeName: typeName, distro: context.distro, handler: handler)
+        var transportOptions = options.transportOptions
+        transportOptions.matchesAnyTypeHash = true
+        let transportSub = try makeTransportSubscriber(
+            topic: fullTopic, typeName: typeName, typeHash: context.distro.supportsTypeHash ? typeHash : nil,
+            qos: qos.toTransportQoS(), options: transportOptions
+        ) { [weak subscription] data, _ in
+            subscription?.receivePayload(data)
+        }
+        subscription.setTransportSubscriber(transportSub)
+        append(subscription)
+        return subscription
+    }
+
+    private func makeTransportSubscriber(
+        topic: String, typeName: String, typeHash: String?, qos: TransportQoS, options: TransportSubscriberOptions,
+        handler: @escaping @Sendable (Data, UInt64) -> Void
+    ) throws -> any TransportSubscriber {
+        guard let scoped = session as? NodeScopedSession else {
+            return try session.createSubscriber(
+                topic: topic, typeName: typeName, typeHash: typeHash, qos: qos, handler: handler)
+        }
+        return try scoped.createSubscriber(
+            topic: topic, typeName: typeName, typeHash: typeHash, qos: qos, nodeName: name,
+            nodeNamespace: namespace, options: options, handler: handler)
     }
 
     // MARK: - Service

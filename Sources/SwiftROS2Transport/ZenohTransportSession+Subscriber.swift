@@ -44,9 +44,12 @@ extension ZenohTransportSession {
         handler: @escaping @Sendable (Data, UInt64) -> Void
     ) throws -> any TransportSubscriber {
         let (config, codec) = try openState()
+        // Without a hash, a subscription to every version of the type has a wildcard in its
+        // key's place, and in its token, which must be a key without wildcards, a hash of zeros.
+        let anyHash = typeHash == nil && options.matchesAnyTypeHash
         let keyExpr = codec.makeEntityKeyExpr(
             domainId: config.domainId, name: topic, ddsTypeName: TypeNameConverter.toDDSTypeName(typeName),
-            typeHash: typeHash)
+            typeHash: anyHash ? "*" : typeHash)
 
         let onSample: (ZenohSample) -> Void = { sample in
             let timestampNs = UInt64(Date().timeIntervalSince1970 * 1_000_000_000)
@@ -88,7 +91,7 @@ extension ZenohTransportSession {
             domainId: config.domainId,
             topic: topic,
             typeName: typeName,
-            typeHash: typeHash,
+            typeHash: anyHash ? ZenohWireCodec.unknownTypeHash : typeHash,
             qos: qos,
             cpuBufferBackend: usesCPUGroup,
             node: nodeIdentity(name: nodeName, namespace: nodeNamespace)

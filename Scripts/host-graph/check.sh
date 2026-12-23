@@ -13,8 +13,10 @@
 #   ROS2_HOST_REPORT         the JSON file report.py wrote
 #   ROS2_HOST_LOCATOR        the locator of rmw_zenohd; empty with a DDS RMW
 #   ROS2_HOST_DISTRO         the nodes' distribution
+#   ROS2_HOST_RMW            the nodes' RMW
 #   ROS2_HOST_DOMAIN_ID      the nodes' domain
 #   ROS2_HOST_NODE_PID       the process of the nodes, for a test that ends it
+#   ROS2_HOST_NODE_LOG       what the nodes print, the RMW's warnings among it
 #   ROS2_HOST_LATCHED_BYTES  the data bytes of the PointCloud2 latched on /gt34/cloud_map
 set -eo pipefail
 
@@ -33,7 +35,7 @@ cleanup() {
 trap cleanup EXIT
 
 export RMW_IMPLEMENTATION=$rmw ROS_DOMAIN_ID=${ROS2_HOST_DOMAIN_ID:-79}
-export ROS2_HOST_DOMAIN_ID=$ROS_DOMAIN_ID ROS2_HOST_LOCATOR='' ROS2_HOST_REPORT=$work/report.json
+export ROS2_HOST_RMW=$rmw ROS2_HOST_DOMAIN_ID=$ROS_DOMAIN_ID ROS2_HOST_LOCATOR='' ROS2_HOST_REPORT=$work/report.json
 # apt's setup.bash sets ROS_DISTRO only with the ros_environment package, which ros-base brings.
 export ROS2_HOST_DISTRO=${ROS_DISTRO:?set it to the distribution, for example jazzy} ROS2_HOST_LATCHED_BYTES=${ROS2_HOST_LATCHED_BYTES:-20000000}
 if [ "$rmw" = rmw_zenoh_cpp ]; then
@@ -49,7 +51,7 @@ if [ "$rmw" = rmw_zenoh_cpp ]; then
 fi
 
 python3 "$here/../graph-tokens/graph_node.py" --latched-bytes "$ROS2_HOST_LATCHED_BYTES" > "$work/node" 2>&1 &
-export ROS2_HOST_NODE_PID=$!
+export ROS2_HOST_NODE_PID=$! ROS2_HOST_NODE_LOG=$work/node
 pids+=("$ROS2_HOST_NODE_PID")
 
 # A daemon of an earlier run would answer with what it still remembers.

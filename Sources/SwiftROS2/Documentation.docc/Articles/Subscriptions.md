@@ -12,7 +12,7 @@ A ``ROS2Subscription`` delivers in one of two ``SubscriptionDelivery`` modes:
 - ``SubscriptionDelivery/latestOnly`` delivers only the newest message, for large
   messages and slow handlers: camera images, point clouds, maps.
 
-Three overloads create a subscription:
+Four overloads create a subscription:
 
 | Call | Delivery | Handler |
 |---|---|---|
@@ -22,7 +22,10 @@ Three overloads create a subscription:
 | ``ROS2Node/createSubscription(_:topic:qos:delivery:options:handler:)`` | the one you pass | the same, with ``SubscriptionOptions`` |
 
 A call without `delivery:` resolves to the first overload, so 3.0 code keeps its
-behavior. The two newer overloads take `qos:` without a default.
+behavior. The newer overloads take `qos:` without a default.
+
+A topic whose type the app has no Swift code for is read with a raw subscription; see
+"Reading messages without their type" below.
 
 ## Stream delivery
 
@@ -124,6 +127,38 @@ The query ends as soon as every cache has answered, so a longer time costs nothi
 they do. When one never answers, the subscription delivers nothing, live samples
 included, until the time is over: do not ask for more than the message needs. The option
 has no effect on wire DDS and RCL, and none on a volatile subscription.
+
+## Reading messages without their type
+
+``ROS2Node/createRawSubscription(topic:typeName:typeHash:qos:options:handler:)`` needs the
+name of a topic's type only. It delivers every message as a ``ROS2RawMessage``: the
+serialized bytes with their CDR header, and the time they were received. Use it to
+measure a topic, to record it, or to keep messages and decode the ones you need:
+
+```swift
+for topic in try await context.graph().topics where topic.name == "/scan" {
+    let scan = try await node.createRawSubscription(
+        topic: topic.name, typeName: topic.typeName
+    ) { message in
+        meter.add(bytes: message.size, at: message.receivedAt)
+    }
+}
+```
+
+- The handler runs on the transport's receive thread and must not block. There is no
+  stream of messages and no ``SubscriptionDelivery/latestOnly`` mode: let the handler count,
+  or hand over what you want to keep.
+- ``ROS2RawMessage/decode(as:)`` decodes on the caller's thread, with the schema of the
+  context's distribution. Nothing checks that the message is of the type you name.
+- Without a type hash the subscription takes every version of the type. On wire Zenoh from
+  Jazzy on, a message's key ends in the hash of its type, and a typed subscription gets
+  only the messages with the hash it was compiled with. Pass `typeHash:` to do the same.
+- On DDS a subscription that asks for more than a publisher offers (reliable delivery from
+  a best-effort publisher, for example) gets nothing, silently. Take the QoS from the
+  topic's ``TopicInfo/publishers``.
+- On RCL, a type whose support is not in the build is read by a DDS reader below rcl, which
+  `ros2 topic info` lists without its node. Over `rmw_zenoh_cpp` there is none, and the
+  call throws ``TransportError/unsupportedFeature(_:)``.
 
 ## Cancelling
 

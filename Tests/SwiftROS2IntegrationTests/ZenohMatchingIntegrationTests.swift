@@ -154,6 +154,56 @@ final class ZenohMatchingIntegrationTests: XCTestCase {
         await pubCtx.shutdown()
     }
 
+    /// A raw subscription without a type hash gets the messages of every version of the type
+    /// through the router, cached and live; one with a hash gets those of that version only.
+    func testARawSubscriptionWithoutAHashTakesEveryVersionOfItsType() async throws {
+        #if canImport(SwiftROS2Zenoh)
+            guard let router = ProcessInfo.processInfo.environment["ZENOH_ROUTER"], !router.isEmpty else {
+                throw XCTSkip("Set ZENOH_ROUTER to run this test (for example tcp/192.168.1.85:7447)")
+            }
+            let typeName = "swift_ros2_test/msg/Versioned"
+            let versions = [
+                "RIHS01_" + String(repeating: "a", count: 64), "RIHS01_" + String(repeating: "b", count: 64),
+            ]
+            let config = TransportConfig.zenoh(locator: router, domainId: 75, wireMode: .jazzy)
+            let pubSession = ZenohTransportSession(client: ZenohClient())
+            try await pubSession.open(config: config)
+            defer { try? pubSession.close() }
+            let publishers = try versions.map {
+                try pubSession.createPublisher(
+                    topic: "/versions/map", typeName: typeName, typeHash: $0, qos: QoSProfile.latched.toTransportQoS())
+            }
+            for (index, publisher) in publishers.enumerated() {
+                try publisher.publish(data: Data([0, 1, 0, 0, UInt8(index)]), timestamp: 1, sequenceNumber: 0)
+            }
+
+            let context = try await ROS2Context(transport: config, distro: .jazzy)
+            let node = try await context.createNode(name: "raw_reader")
+            let every = Box<[UInt8]>([])
+            let one = Box<[UInt8]>([])
+            _ = try await node.createRawSubscription(topic: "/versions/map", typeName: typeName, qos: .latched) {
+                every.append($0.data.last ?? 255)
+            }
+            _ = try await node.createRawSubscription(
+                topic: "/versions/map", typeName: typeName, typeHash: versions[1], qos: .latched
+            ) { one.append($0.data.last ?? 255) }
+            await waitUntil("the cached messages of both versions") {
+                Set(every.value) == [0, 1] && one.value == [1]
+            }
+
+            for (index, publisher) in publishers.enumerated() {
+                try publisher.publish(data: Data([0, 1, 0, 0, UInt8(index + 2)]), timestamp: 2, sequenceNumber: 1)
+            }
+            await waitUntil("the live messages of both versions") {
+                every.value.sorted() == [0, 1, 2, 3] && one.value == [1, 3]
+            }
+            XCTAssertEqual(every.value.count, 4)
+            await context.shutdown()
+        #else
+            throw XCTSkip("Needs wire Zenoh")
+        #endif
+    }
+
     /// A publisher's cache that never answers holds back what arrives live for
     /// `SubscriptionOptions.historyTimeout`, not for the default 5 s.
     func testASilentCacheHoldsLiveSamplesForTheHistoryTimeout() async throws {
