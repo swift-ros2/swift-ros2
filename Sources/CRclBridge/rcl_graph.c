@@ -1,7 +1,7 @@
 //
 // rcl_graph.c
-// The publishers and service servers of the ROS graph as rcl sees them, for
-// ROS2Context.topicGraph() and ROS2Context.graph().
+// The publishers, subscriptions and service servers of the ROS graph as rcl sees them,
+// for ROS2Context.topicGraph() and ROS2Context.graph().
 //
 
 #include "rcl_bridge.h"
@@ -56,7 +56,13 @@ _Static_assert(
 
 static const char *or_empty(const char *s) { return s ? s : ""; }
 
-static int graph_snapshot(crcl_node_t *n, crcl_graph_publisher_callback_t cb, void *ctx) {
+/// rcl_get_publishers_info_by_topic or rcl_get_subscriptions_info_by_topic.
+typedef rcl_ret_t (*endpoints_by_topic_t)(
+    const rcl_node_t *node, rcutils_allocator_t *allocator, const char *topic_name, bool no_mangle,
+    rcl_topic_endpoint_info_array_t *endpoints);
+
+static int graph_endpoints(
+    crcl_node_t *n, endpoints_by_topic_t endpoints_by_topic, crcl_graph_endpoint_callback_t cb, void *ctx) {
     rcl_allocator_t alloc = rcl_get_default_allocator();
     rcl_names_and_types_t topics = rcl_get_zero_initialized_names_and_types();
     // no_demangle == false: rmw strips the DDS `rt/` prefix, turns DDS type
@@ -73,24 +79,23 @@ static int graph_snapshot(crcl_node_t *n, crcl_graph_publisher_callback_t cb, vo
     for (size_t i = 0; i < topics.names.size; ++i) {
         const char *topic = topics.names.data[i];
         if (!topic) continue;
-        rcl_topic_endpoint_info_array_t pubs = rcl_get_zero_initialized_topic_endpoint_info_array();
+        rcl_topic_endpoint_info_array_t endpoints = rcl_get_zero_initialized_topic_endpoint_info_array();
         // no_mangle == false: `topic` is a ROS name, rmw mangles it itself.
-        ret = rcl_get_publishers_info_by_topic(&n->node, &alloc, topic, false, &pubs);
+        ret = endpoints_by_topic(&n->node, &alloc, topic, false, &endpoints);
         if (ret != RCL_RET_OK) {
             crcl__capture_rcl_error();
-            if (rcl_topic_endpoint_info_array_fini(&pubs, &alloc) != RMW_RET_OK) rcl_reset_error();
+            if (rcl_topic_endpoint_info_array_fini(&endpoints, &alloc) != RMW_RET_OK) rcl_reset_error();
             result = (int)ret;
             break;
         }
-        // A name with no publisher (subscribers only) yields no callback. Each
-        // endpoint carries its own type, so a name published with two types
-        // reports both.
-        for (size_t j = 0; j < pubs.size; ++j) {
-            const rmw_topic_endpoint_info_t *e = &pubs.info_array[j];
+        // A name without an endpoint of this kind yields no callback. Each
+        // endpoint carries its own type, so a name with two types reports both.
+        for (size_t j = 0; j < endpoints.size; ++j) {
+            const rmw_topic_endpoint_info_t *e = &endpoints.info_array[j];
             cb(ctx, topic, or_empty(e->topic_type), (int)e->qos_profile.reliability,
                (int)e->qos_profile.durability, or_empty(e->node_name), or_empty(e->node_namespace));
         }
-        if (rcl_topic_endpoint_info_array_fini(&pubs, &alloc) != RMW_RET_OK) rcl_reset_error();
+        if (rcl_topic_endpoint_info_array_fini(&endpoints, &alloc) != RMW_RET_OK) rcl_reset_error();
     }
     if (rcl_names_and_types_fini(&topics) != RCL_RET_OK) rcl_reset_error();
     return result;
@@ -100,16 +105,25 @@ static int graph_snapshot(crcl_node_t *n, crcl_graph_publisher_callback_t cb, vo
 // mask scope anyway, like crcl_context_create, so that a CycloneDDS thread
 // started on this path cannot change the process's signal masks (#290, see
 // Sources/CSignalMask/signal_mask_scope.c).
-int crcl_graph_snapshot(crcl_node_t *n, crcl_graph_publisher_callback_t cb, void *ctx) {
+static int masked_graph_endpoints(
+    crcl_node_t *n, endpoints_by_topic_t endpoints_by_topic, crcl_graph_endpoint_callback_t cb, void *ctx) {
     if (!n || !cb) {
-        crcl__set_error("crcl_graph_snapshot: NULL node or callback");
+        crcl__set_error("rcl graph: NULL node or callback");
         return -1;
     }
     swiftros2_signal_mask_scope_t scope;
     swiftros2_signal_mask_scope_enter(&scope);
-    int ret = graph_snapshot(n, cb, ctx);
+    int ret = graph_endpoints(n, endpoints_by_topic, cb, ctx);
     swiftros2_signal_mask_scope_exit(&scope);
     return ret;
+}
+
+int crcl_graph_publishers(crcl_node_t *n, crcl_graph_endpoint_callback_t cb, void *ctx) {
+    return masked_graph_endpoints(n, rcl_get_publishers_info_by_topic, cb, ctx);
+}
+
+int crcl_graph_subscriptions(crcl_node_t *n, crcl_graph_endpoint_callback_t cb, void *ctx) {
+    return masked_graph_endpoints(n, rcl_get_subscriptions_info_by_topic, cb, ctx);
 }
 
 /// Whether the node at `index` has the name and namespace of an earlier one.

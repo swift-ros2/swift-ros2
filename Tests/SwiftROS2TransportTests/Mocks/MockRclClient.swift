@@ -406,7 +406,11 @@ final class MockRclClient: RclClientProtocol, @unchecked Sendable {
     /// Thrown by `createNode`, for every node.
     var createNodeShouldThrow: TransportError?
     /// What `graphPublishers(node:)` returns.
-    var graphRecords: [RclGraphPublisherRecord] = []
+    var graphRecords: [RclGraphEndpointRecord] = []
+    /// What `graphSubscriptions(node:)` returns.
+    var graphSubscriptionRecords: [RclGraphEndpointRecord] = []
+    /// The node of each `graphSubscriptions(node:)` call, in call order.
+    private(set) var graphSubscriptionQueryNodes: [MockRclNode] = []
     /// What `graphServiceServers(node:)` returns.
     var graphServers: [GraphServiceServer] = []
     /// Thrown by `graphServiceServers(node:)` instead of returning `graphServers`.
@@ -735,16 +739,23 @@ final class MockRclClient: RclClientProtocol, @unchecked Sendable {
         }
     }
 
-    func graphPublishers(node: any RclNodeHandle) throws -> [RclGraphPublisherRecord] {
+    func graphPublishers(node: any RclNodeHandle) throws -> [RclGraphEndpointRecord] {
         let hook = sync { () -> (() -> Void)? in
             if let n = node as? MockRclNode { graphQueryNodes.append(n) }
             return onGraphPublishers
         }
         hook?()
-        return try sync { () -> Result<[RclGraphPublisherRecord], any Error> in
+        return try sync { () -> Result<[RclGraphEndpointRecord], any Error> in
             if let e = graphPublishersShouldThrow { return .failure(e) }
             return .success(graphRecords)
         }.get()
+    }
+
+    func graphSubscriptions(node: any RclNodeHandle) throws -> [RclGraphEndpointRecord] {
+        sync {
+            if let n = node as? MockRclNode { graphSubscriptionQueryNodes.append(n) }
+            return graphSubscriptionRecords
+        }
     }
 
     func graphServiceServers(node: any RclNodeHandle) throws -> [GraphServiceServer] {

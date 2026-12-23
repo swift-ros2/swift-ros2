@@ -35,8 +35,12 @@ import XCTest
             }
             // A client is no server: its service is not listed.
             let client = try await node.createClient(TriggerSrv.self, name: "elsewhere")
+            // Nothing publishes on `command`, and it is listed all the same.
+            let command = try await node.createSubscription(StringMsg.self, topic: "command", qos: .reliableSensor)
+            let floor = try await node.createSubscription(StringMsg.self, topic: "chatter", qos: .latched)
+            let scan = try await node.createSubscription(StringMsg.self, topic: "chatter_be", qos: .sensorData)
 
-            func publisher(
+            func endpoint(
                 _ reliability: QoSProfile.Reliability, _ durability: QoSProfile.Durability
             ) -> [EndpointQoS] {
                 [
@@ -48,14 +52,22 @@ import XCTest
             let type = StringMsg.typeInfo.typeName
             let expected = [
                 TopicInfo(
-                    name: "/dds_graph/chatter", typeName: type, publishers: publisher(.reliable, .transientLocal)),
-                TopicInfo(name: "/dds_graph/chatter_be", typeName: type, publishers: publisher(.bestEffort, .volatile)),
+                    name: "/dds_graph/chatter", typeName: type, publishers: endpoint(.reliable, .transientLocal)),
+                TopicInfo(name: "/dds_graph/chatter_be", typeName: type, publishers: endpoint(.bestEffort, .volatile)),
                 TopicInfo(
-                    name: "/dds_graph/chatter_reliable", typeName: type, publishers: publisher(.reliable, .volatile)),
+                    name: "/dds_graph/chatter_reliable", typeName: type, publishers: endpoint(.reliable, .volatile)),
             ]
 
             let expectedGraph = ROS2Graph(
                 topics: expected,
+                subscribedTopics: [
+                    SubscribedTopicInfo(
+                        name: "/dds_graph/chatter", typeName: type, subscribers: endpoint(.reliable, .transientLocal)),
+                    SubscribedTopicInfo(
+                        name: "/dds_graph/chatter_be", typeName: type, subscribers: endpoint(.bestEffort, .volatile)),
+                    SubscribedTopicInfo(
+                        name: "/dds_graph/command", typeName: type, subscribers: endpoint(.reliable, .volatile)),
+                ],
                 services: [
                     ServiceInfo(
                         name: "/dds_graph/reset", typeName: TriggerSrv.typeInfo.serviceName,
@@ -63,24 +75,25 @@ import XCTest
                 ])
 
             // Discovery is asynchronous, even inside one process: poll.
-            var seen = ROS2Graph(topics: [], services: [])
+            var seen = ROS2Graph(topics: [], subscribedTopics: [], services: [])
             await waitUntil("the observer's graph lists the endpoints", interval: .milliseconds(100)) {
                 seen = Self.ours((try? await observerCtx.graph()) ?? seen)
                 return seen == expectedGraph
             }
             XCTAssertEqual(seen, expectedGraph)
 
-            // The publishing context lists its own publishers and servers too.
+            // The publishing context lists its own endpoints too.
             let own = Self.ours(try await pubCtx.topicGraph())
             XCTAssertEqual(own, expected)
             let ownGraph = Self.ours(try await pubCtx.graph())
             XCTAssertEqual(ownGraph, expectedGraph)
 
             // A shut-down context's endpoints leave the graph; its own call fails.
-            withExtendedLifetime((latched, reliable, bestEffort, reset, client)) {}
+            withExtendedLifetime((latched, reliable, bestEffort, reset, client, command, floor, scan)) {}
             await pubCtx.shutdown()
             await waitUntil("the endpoints leave the graph", interval: .milliseconds(100)) {
-                Self.ours((try? await observerCtx.graph()) ?? expectedGraph) == ROS2Graph(topics: [], services: [])
+                Self.ours((try? await observerCtx.graph()) ?? expectedGraph)
+                    == ROS2Graph(topics: [], subscribedTopics: [], services: [])
             }
             do {
                 _ = try await pubCtx.topicGraph()
@@ -184,7 +197,9 @@ import XCTest
 
         private static func ours(_ graph: ROS2Graph) -> ROS2Graph {
             ROS2Graph(
-                topics: ours(graph.topics), services: graph.services.filter { $0.name.hasPrefix("/dds_graph/") })
+                topics: ours(graph.topics),
+                subscribedTopics: graph.subscribedTopics.filter { $0.name.hasPrefix("/dds_graph/") },
+                services: graph.services.filter { $0.name.hasPrefix("/dds_graph/") })
         }
 
         /// On Linux RCL builds `.dds` resolves to rcl, whose graph ships separately.

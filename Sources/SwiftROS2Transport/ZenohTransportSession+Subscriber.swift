@@ -155,7 +155,7 @@ extension ZenohTransportSession {
             typeHash: typeHash,
             qos: qos.toQoSPolicy()
         )
-        return try? client.declareLivelinessToken(
+        return try? declareToken(
             cpuBufferBackend ? "\(token)/\(ZenohWireCodec.cpuBufferBackendsComponent)" : token)
     }
 }

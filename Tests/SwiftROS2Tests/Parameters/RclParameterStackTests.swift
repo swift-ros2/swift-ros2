@@ -137,9 +137,9 @@ final class RecordingRclSeamClient: RclClientProtocol, @unchecked Sendable {
     var nodesCreated: [String] {
         sync { _nodesCreated }
     }
-    private var _graphRecords: [RclGraphPublisherRecord] = []
+    private var _graphRecords: [RclGraphEndpointRecord] = []
     /// What `graphPublishers(node:)` returns.
-    var graphRecords: [RclGraphPublisherRecord] {
+    var graphRecords: [RclGraphEndpointRecord] {
         get { sync { _graphRecords } }
         set { sync { _graphRecords = newValue } }
     }
@@ -149,7 +149,7 @@ final class RecordingRclSeamClient: RclClientProtocol, @unchecked Sendable {
         return SeamNode(name: name)
     }
 
-    func graphPublishers(node: any RclNodeHandle) throws -> [RclGraphPublisherRecord] {
+    func graphPublishers(node: any RclNodeHandle) throws -> [RclGraphEndpointRecord] {
         graphRecords
     }
     func destroyNode(_ node: any RclNodeHandle) {}

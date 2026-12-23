@@ -272,8 +272,8 @@ private final class InCall: @unchecked Sendable {
     }
 }
 
-/// The publisher (`MP`) and service server (`SS`) tokens a wire Zenoh session has
-/// declared and not yet undeclared. The graph merges them into the router's answer,
+/// The publisher (`MP`), subscription (`MS`) and service server (`SS`) tokens a wire Zenoh
+/// session has declared and not yet undeclared. The graph merges them into the router's answer,
 /// because whether the router echoes a session's own tokens back is not established.
 final class ZenohOwnTokens: @unchecked Sendable {
     private let lock = NSLock()
@@ -303,11 +303,11 @@ final class ZenohOwnTokens: @unchecked Sendable {
         return tokens
     }
 
-    /// Whether the graph lists the entity `token` announces: its kind (index 5) is `MP`
-    /// or `SS`.
+    /// Whether the graph lists the entity `token` announces: its kind (index 5) is `MP`,
+    /// `MS` or `SS`.
     static func isListed(_ token: String) -> Bool {
         let parts = token.split(separator: "/", maxSplits: 6, omittingEmptySubsequences: false)
-        return parts.count > 5 && parts[0] == "@ros2_lv" && (parts[5] == "MP" || parts[5] == "SS")
+        return parts.count > 5 && parts[0] == "@ros2_lv" && ["MP", "MS", "SS"].contains(parts[5])
     }
 }
 

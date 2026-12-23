@@ -3,16 +3,16 @@
 
 import Foundation
 
-/// One publisher of the ROS graph as a transport sees it.
+/// One publisher or subscription of the ROS graph as a transport sees it.
 ///
-/// The values follow the topic graph's rules: names in ROS form, a reliability or
-/// durability the transport cannot read as RELIABLE or TRANSIENT_LOCAL reported as
-/// `.bestEffort` or `.volatile`, and a publisher whose node is unknown kept with
-/// ``unknownNodeName`` and ``unknownNodeNamespace``.
-package struct GraphPublisherEndpoint: Sendable, Equatable, Hashable {
-    /// The node name `ros2 topic info -v` shows for a publisher it cannot attribute.
+/// The values follow the graph's rules: names in ROS form; a reliability the transport
+/// cannot read reported as `.bestEffort` for a publisher and `.reliable` for a
+/// subscription, and a durability it cannot read as `.volatile`; an endpoint whose node is
+/// unknown kept with ``unknownNodeName`` and ``unknownNodeNamespace``.
+package struct GraphTopicEndpoint: Sendable, Equatable, Hashable {
+    /// The node name `ros2 topic info -v` shows for an endpoint it cannot attribute.
     package static let unknownNodeName = "_NODE_NAME_UNKNOWN_"
-    /// The node namespace `ros2 topic info -v` shows for a publisher it cannot attribute.
+    /// The node namespace `ros2 topic info -v` shows for an endpoint it cannot attribute.
     package static let unknownNodeNamespace = "_NODE_NAMESPACE_UNKNOWN_"
 
     /// The absolute ROS topic name, for example `/kachaka/mapping/map`.
@@ -43,7 +43,7 @@ package struct GraphPublisherEndpoint: Sendable, Equatable, Hashable {
 }
 
 /// One service server of the ROS graph as a transport sees it. The names follow the
-/// rules of ``GraphPublisherEndpoint``.
+/// rules of ``GraphTopicEndpoint``.
 package struct GraphServiceServer: Sendable, Equatable, Hashable {
     /// The absolute ROS service name, for example `/kachaka/dock`.
     package let serviceName: String
@@ -64,11 +64,17 @@ package struct GraphServiceServer: Sendable, Equatable, Hashable {
 /// The endpoints of a ROS domain a session saw at one time, in any order. Grouping and
 /// sorting are the caller's.
 package struct GraphSnapshot: Sendable, Equatable {
-    package let publishers: [GraphPublisherEndpoint]
+    package let publishers: [GraphTopicEndpoint]
+    package let subscriptions: [GraphTopicEndpoint]
     package let serviceServers: [GraphServiceServer]
 
-    package init(publishers: [GraphPublisherEndpoint] = [], serviceServers: [GraphServiceServer] = []) {
+    package init(
+        publishers: [GraphTopicEndpoint] = [],
+        subscriptions: [GraphTopicEndpoint] = [],
+        serviceServers: [GraphServiceServer] = []
+    ) {
         self.publishers = publishers
+        self.subscriptions = subscriptions
         self.serviceServers = serviceServers
     }
 }
@@ -84,10 +90,10 @@ package protocol TopicGraphSession: TransportSession {
     ///
     /// - Throws: ``TransportError/notConnected`` when the session is closed or lost,
     ///   ``TransportError/sessionUnhealthy(_:)`` when the graph cannot be read right now.
-    func publisherEndpoints() async throws -> [GraphPublisherEndpoint]
+    func publisherEndpoints() async throws -> [GraphTopicEndpoint]
 
-    /// Every publisher and service server of the domain the session can see, including
-    /// the session's own, read at one time.
+    /// Every publisher, subscription and service server of the domain the session can see,
+    /// including the session's own, read at one time.
     ///
     /// Its publishers are those of ``publisherEndpoints()``, and it throws the same errors.
     func graphSnapshot() async throws -> GraphSnapshot

@@ -6,7 +6,7 @@ import XCTest
 @testable import SwiftROS2Wire
 
 final class ZenohPublisherTokenTests: XCTestCase {
-    private typealias Info = ZenohPublisherTokenInfo
+    private typealias Info = ZenohTopicTokenInfo
 
     // MARK: - Type names
 

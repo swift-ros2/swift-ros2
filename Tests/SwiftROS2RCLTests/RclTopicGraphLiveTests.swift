@@ -7,12 +7,13 @@
     import SwiftROS2Transport
     import XCTest
 
-    /// The QoS values `crcl_graph_snapshot` reports are the ones the RCL session maps.
+    /// The QoS values `crcl_graph_publishers` reports are the ones the RCL session maps.
     final class RclGraphConstantsTests: XCTestCase {
         func testSwiftRmwConstantsMatchTheBridge() {
-            XCTAssertEqual(Int32(CRCL_RMW_RELIABILITY_RELIABLE), RclGraphPublisherRecord.rmwReliabilityReliable)
+            XCTAssertEqual(Int32(CRCL_RMW_RELIABILITY_RELIABLE), RclGraphEndpointRecord.rmwReliabilityReliable)
+            XCTAssertEqual(Int32(CRCL_RMW_RELIABILITY_BEST_EFFORT), RclGraphEndpointRecord.rmwReliabilityBestEffort)
             XCTAssertEqual(
-                Int32(CRCL_RMW_DURABILITY_TRANSIENT_LOCAL), RclGraphPublisherRecord.rmwDurabilityTransientLocal)
+                Int32(CRCL_RMW_DURABILITY_TRANSIENT_LOCAL), RclGraphEndpointRecord.rmwDurabilityTransientLocal)
         }
     }
 #endif
@@ -81,9 +82,29 @@
                         reliability: .bestEffort, durability: .volatile, nodeName: "graph_live",
                         nodeNamespace: "/graph_live")
                 ])
-            // The graph node itself publishes nothing.
-            XCTAssertFalse(
-                graph.contains { $0.publishers.contains { $0.nodeName == "_swift_ros2_graph" } }, "\(graph)")
+            // The graph node itself publishes nothing and subscribes to nothing.
+            let endpoints = graph.flatMap(\.publishers) + whole.subscribedTopics.flatMap(\.subscribers)
+            XCTAssertFalse(endpoints.contains { $0.nodeName == "_swift_ros2_graph" }, "\(whole)")
+
+            // The subscriptions: one to a topic of the same node, one to a topic nothing publishes.
+            func subscribed(
+                _ name: String, _ reliability: QoSProfile.Reliability, _ durability: QoSProfile.Durability
+            ) -> SubscribedTopicInfo {
+                SubscribedTopicInfo(
+                    name: name, typeName: "std_msgs/msg/String",
+                    subscribers: [
+                        EndpointQoS(
+                            reliability: reliability, durability: durability, nodeName: "graph_live",
+                            nodeNamespace: "/graph_live")
+                    ])
+            }
+            XCTAssertEqual(
+                whole.subscribedTopics.filter { $0.name.hasPrefix("/graph_live/") },
+                [
+                    subscribed("/graph_live/command", .bestEffort, .volatile),
+                    subscribed("/graph_live/latched", .reliable, .transientLocal),
+                ])
+            XCTAssertFalse(graph.contains { $0.name == "/graph_live/command" }, "\(graph)")
 
             // The service with a server, and not the one that has only a client.
             XCTAssertEqual(
@@ -96,7 +117,7 @@
         }
 
         /// Opens the context, reads the graph before any node exists, then creates the
-        /// publishers and a server and polls until all are listed. Returns the last graph.
+        /// publishers, the subscriptions and a server and polls until all are listed. Returns the last graph.
         /// Puts the context in `context` so a timed-out caller can shut it down.
         private static func runGraph(context: ContextBox) async throws -> ROS2Graph {
             let ctx = try await ROS2Context(transport: .rcl(domainId: 76))
@@ -110,15 +131,22 @@
                     TriggerSrv.Response(success: true, message: "")
                 }
                 let client = try await node.createClient(TriggerSrv.self, name: "elsewhere")
-                var graph = ROS2Graph(topics: [], services: [])
+                let late = try await node.createSubscription(StringMsg.self, topic: "latched", qos: .latched)
+                let command = try await node.createSubscription(StringMsg.self, topic: "command", qos: .sensorData)
+                var graph = ROS2Graph(topics: [], subscribedTopics: [], services: [])
                 let deadline = ContinuousClock.now + .seconds(15)
                 while ContinuousClock.now < deadline {
                     graph = try await ctx.graph()
                     let names = Set(graph.topics.map(\.name) + graph.services.map(\.name))
-                    if names.isSuperset(of: ["/graph_live/latched", "/graph_live/imu", "/graph_live/reset"]) { break }
+                    if names.isSuperset(of: ["/graph_live/latched", "/graph_live/imu", "/graph_live/reset"]),
+                        Set(graph.subscribedTopics.map(\.name)).isSuperset(
+                            of: ["/graph_live/latched", "/graph_live/command"])
+                    {
+                        break
+                    }
                     try await Task.sleep(for: .milliseconds(100))
                 }
-                withExtendedLifetime((latched, imu, server, client)) {}
+                withExtendedLifetime((latched, imu, server, client, late, command)) {}
                 await ctx.shutdown()
                 do {
                     _ = try await ctx.graph()

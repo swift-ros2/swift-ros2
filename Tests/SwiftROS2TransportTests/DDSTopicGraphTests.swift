@@ -4,8 +4,8 @@ import XCTest
 
 @testable import SwiftROS2Transport
 
-/// The wire DDS topic graph: `DCPSPublication` writers, attributed to nodes through
-/// `ros_discovery_info` records and the in-process registry.
+/// The wire DDS graph: `DCPSPublication` writers and `DCPSSubscription` readers, attributed
+/// to nodes through `ros_discovery_info` records and the in-process registry.
 final class DDSTopicGraphTests: XCTestCase {
     // MARK: - Topics, types and QoS
 
@@ -15,25 +15,25 @@ final class DDSTopicGraphTests: XCTestCase {
         let participant = Self.remoteParticipant()
         client.discoverySnapshotValue = DDSDiscoverySnapshot(
             publications: [
-                Self.publication(
+                Self.endpoint(
                     participant, 1, topic: "rt/kachaka/mapping/map", type: "nav_msgs::msg::dds_::OccupancyGrid_"),
-                Self.publication(
+                Self.endpoint(
                     participant, 2, topic: "rq/add_two_intsRequest",
                     type: "example_interfaces::srv::dds_::AddTwoInts_Request_"),
-                Self.publication(
+                Self.endpoint(
                     participant, 3, topic: "rr/add_two_intsReply",
                     type: "example_interfaces::srv::dds_::AddTwoInts_Response_"),
-                Self.publication(
+                Self.endpoint(
                     participant, 4, topic: "ros_discovery_info", type: ParticipantEntitiesInfo.ddsTypeName),
-                Self.publication(participant, 5, topic: "chatter", type: "std_msgs::msg::dds_::String_"),
-                Self.publication(participant, 6, topic: "rt/", type: "std_msgs::msg::dds_::String_"),
-                Self.publication(
+                Self.endpoint(participant, 5, topic: "chatter", type: "std_msgs::msg::dds_::String_"),
+                Self.endpoint(participant, 6, topic: "rt/", type: "std_msgs::msg::dds_::String_"),
+                Self.endpoint(
                     participant, 7, topic: "rt/fibonacci/_action/feedback",
                     type: "example_interfaces::action::dds_::Fibonacci_FeedbackMessage_"),
-                Self.publication(
+                Self.endpoint(
                     participant, 8, topic: "rt/fibonacci/_action/status",
                     type: "action_msgs::msg::dds_::GoalStatusArray_"),
-                Self.publication(participant, 9, topic: "rt/odd", type: "NotADDSName"),
+                Self.endpoint(participant, 9, topic: "rt/odd", type: "NotADDSName"),
             ],
             participantGUIDs: [participant])
 
@@ -57,16 +57,16 @@ final class DDSTopicGraphTests: XCTestCase {
         let trigger = "std_srvs::srv::dds_::Trigger_Response_"
         client.discoverySnapshotValue = DDSDiscoverySnapshot(
             publications: [
-                Self.publication(participant, 1, topic: "rr/gt/dockReply", type: trigger),
-                Self.publication(
+                Self.endpoint(participant, 1, topic: "rr/gt/dockReply", type: trigger),
+                Self.endpoint(
                     participant, 2, topic: "rq/gt/undockRequest", type: "std_srvs::srv::dds_::Trigger_Request_"),
-                Self.publication(
+                Self.endpoint(
                     participant, 3, topic: "rr/gt/lookup/_action/send_goalReply",
                     type: "tf2_msgs::action::dds_::LookupTransform_SendGoal_Response_"),
-                Self.publication(participant, 4, topic: "rr/Reply", type: trigger),
-                Self.publication(participant, 5, topic: "rr/gt/dock", type: trigger),
-                Self.publication(participant, 6, topic: "rt/chatter", type: "std_msgs::msg::dds_::String_"),
-                Self.publication(participant, 7, topic: "rr/oddReply", type: "pkg::NotAROSResponse"),
+                Self.endpoint(participant, 4, topic: "rr/Reply", type: trigger),
+                Self.endpoint(participant, 5, topic: "rr/gt/dock", type: trigger),
+                Self.endpoint(participant, 6, topic: "rt/chatter", type: "std_msgs::msg::dds_::String_"),
+                Self.endpoint(participant, 7, topic: "rr/oddReply", type: "pkg::NotAROSResponse"),
             ],
             participantGUIDs: [participant])
         deliverRecord(
@@ -95,6 +95,88 @@ final class DDSTopicGraphTests: XCTestCase {
         XCTAssertEqual(graph.serviceServers.count, 3)
     }
 
+    /// The `rt/` readers are the subscriptions, attributed by the reader gids of their
+    /// participant's record. A server's reader (`rq/…Request`) and a client's
+    /// (`rr/…Reply`) are not.
+    func testReadersAreTheSubscriptions() async throws {
+        let (session, client) = try await openSession()
+        defer { try? session.close() }
+        let participant = Self.remoteParticipant()
+        let pose = "geometry_msgs::msg::dds_::PoseWithCovarianceStamped_"
+        client.discoverySnapshotValue = DDSDiscoverySnapshot(
+            subscriptions: [
+                Self.endpoint(participant, 1, topic: "rt/initialpose", type: pose),
+                Self.endpoint(
+                    participant, 2, topic: "rt/scan", type: "sensor_msgs::msg::dds_::LaserScan_",
+                    reliability: .bestEffort),
+                Self.endpoint(
+                    participant, 3, topic: "rt/map", type: "nav_msgs::msg::dds_::OccupancyGrid_",
+                    reliability: .unknown, durability: .transientLocal),
+                Self.endpoint(
+                    participant, 4, topic: "rq/gt/dockRequest", type: "std_srvs::srv::dds_::Trigger_Request_"),
+                Self.endpoint(
+                    participant, 5, topic: "rr/gt/dockReply", type: "std_srvs::srv::dds_::Trigger_Response_"),
+                Self.endpoint(
+                    participant, 6, topic: "ros_discovery_info", type: ParticipantEntitiesInfo.ddsTypeName),
+            ])
+        // The participant is known through its readers alone, and its record is kept.
+        deliverRecord(
+            client,
+            ParticipantEntitiesInfo(
+                participantGid: participant,
+                nodes: [
+                    .init(
+                        namespace: "/", name: "amcl",
+                        readerGids: [Self.guid(participant, 1), Self.guid(participant, 2)]
+                    )
+                ]),
+            gidSize: 16)
+
+        for _ in 0..<2 {
+            let graph = try await session.graphSnapshot()
+            XCTAssertEqual(graph.publishers, [])
+            XCTAssertEqual(graph.serviceServers, [])
+            XCTAssertEqual(
+                graph.subscriptions,
+                [
+                    GraphTopicEndpoint(
+                        topicName: "/initialpose", typeName: "geometry_msgs/msg/PoseWithCovarianceStamped",
+                        reliability: .reliable, durability: .volatile, nodeName: "amcl", nodeNamespace: "/"),
+                    GraphTopicEndpoint(
+                        topicName: "/scan", typeName: "sensor_msgs/msg/LaserScan", reliability: .bestEffort,
+                        durability: .volatile, nodeName: "amcl", nodeNamespace: "/"),
+                    // It asks for more than the transport can read, not for less.
+                    GraphTopicEndpoint(
+                        topicName: "/map", typeName: "nav_msgs/msg/OccupancyGrid", reliability: .reliable,
+                        durability: .transientLocal, nodeName: "_NODE_NAME_UNKNOWN_",
+                        nodeNamespace: "_NODE_NAMESPACE_UNKNOWN_"),
+                ])
+        }
+    }
+
+    /// Without waiting for the session's own record to come back.
+    func testAnOwnSubscriptionIsListedUnderItsNode() async throws {
+        let (session, client) = try await openSession()
+        defer { try? session.close() }
+        try session.registerNode(name: "base", namespace: "/gt")
+        _ = try session.createSubscriber(
+            topic: "/gt/cmd_vel", typeName: "geometry_msgs/msg/Twist", typeHash: nil, qos: .default, nodeName: "base",
+            nodeNamespace: "/gt", handler: { _, _ in })
+        let reader = try XCTUnwrap(client.createdReaderHandles.first { $0.topic == "rt/gt/cmd_vel" })
+        let participant = try XCTUnwrap(client.participantGuidValue)
+        client.discoverySnapshotValue = DDSDiscoverySnapshot(
+            subscriptions: [
+                Self.endpoint(
+                    guid: reader.guid, participant: participant, topic: "rt/gt/cmd_vel",
+                    type: "geometry_msgs::msg::dds_::Twist_")
+            ],
+            participantGUIDs: [participant])
+
+        let subscriptions = try await session.graphSnapshot().subscriptions
+        XCTAssertEqual(subscriptions.map(\.nodeName), ["base"])
+        XCTAssertEqual(subscriptions.map(\.nodeNamespace), ["/gt"])
+    }
+
     /// The names a swift-ros2 server creates are the ones the graph reads.
     func testAnOwnServiceServerIsListedUnderItsNode() async throws {
         let (session, client) = try await openSession()
@@ -108,7 +190,7 @@ final class DDSTopicGraphTests: XCTestCase {
         let participant = try XCTUnwrap(client.participantGuidValue)
         client.discoverySnapshotValue = DDSDiscoverySnapshot(
             publications: [
-                Self.publication(
+                Self.endpoint(
                     guid: try XCTUnwrap(writer.guid), participant: participant, topic: writer.topic, type: type)
             ],
             participantGUIDs: [participant])
@@ -126,13 +208,13 @@ final class DDSTopicGraphTests: XCTestCase {
         let (session, client) = try await openSession()
         defer { try? session.close() }
         let participant = Self.remoteParticipant()
-        let cases: [(DDSDiscoveredPublication.Reliability, DDSDiscoveredPublication.Durability)] = [
+        let cases: [(DDSDiscoveredEndpoint.Reliability, DDSDiscoveredEndpoint.Durability)] = [
             (.reliable, .volatile), (.reliable, .transientLocal), (.reliable, .transient), (.reliable, .persistent),
             (.bestEffort, .volatile), (.unknown, .unknown),
         ]
         client.discoverySnapshotValue = DDSDiscoverySnapshot(
             publications: cases.enumerated().map { index, qos in
-                Self.publication(
+                Self.endpoint(
                     participant, UInt32(index + 1), topic: "rt/qos\(index)", type: "std_msgs::msg::dds_::String_",
                     reliability: qos.0, durability: qos.1)
             },
@@ -158,7 +240,7 @@ final class DDSTopicGraphTests: XCTestCase {
         defer { try? session.close() }
         let participant = Self.remoteParticipant()
         client.discoverySnapshotValue = DDSDiscoverySnapshot(
-            publications: [Self.publication(participant, 1, topic: "rt/chatter", type: "std_msgs::msg::dds_::String_")],
+            publications: [Self.endpoint(participant, 1, topic: "rt/chatter", type: "std_msgs::msg::dds_::String_")],
             participantGUIDs: [participant])
 
         let endpoints = try await session.publisherEndpoints()
@@ -174,8 +256,8 @@ final class DDSTopicGraphTests: XCTestCase {
         let writer = Self.guid(participant, 0x103)
         client.discoverySnapshotValue = DDSDiscoverySnapshot(
             publications: [
-                Self.publication(participant, 0x103, topic: "rt/ns/chatter", type: "std_msgs::msg::dds_::String_"),
-                Self.publication(participant, 0x203, topic: "rt/ns/other", type: "std_msgs::msg::dds_::String_"),
+                Self.endpoint(participant, 0x103, topic: "rt/ns/chatter", type: "std_msgs::msg::dds_::String_"),
+                Self.endpoint(participant, 0x203, topic: "rt/ns/other", type: "std_msgs::msg::dds_::String_"),
             ],
             participantGUIDs: [participant])
         deliverRecord(
@@ -215,7 +297,7 @@ final class DDSTopicGraphTests: XCTestCase {
         let writer = Self.guid(participant, 0x103)
         client.discoverySnapshotValue = DDSDiscoverySnapshot(
             publications: [
-                Self.publication(participant, 0x103, topic: "rt/chatter", type: "std_msgs::msg::dds_::String_")
+                Self.endpoint(participant, 0x103, topic: "rt/chatter", type: "std_msgs::msg::dds_::String_")
             ],
             participantGUIDs: [participant])
         deliverRecord(
@@ -240,7 +322,7 @@ final class DDSTopicGraphTests: XCTestCase {
         let writer = Self.guid(participant, 0x103)
         client.discoverySnapshotValue = DDSDiscoverySnapshot(
             publications: [
-                Self.publication(participant, 0x103, topic: "rt/chatter", type: "std_msgs::msg::dds_::String_")
+                Self.endpoint(participant, 0x103, topic: "rt/chatter", type: "std_msgs::msg::dds_::String_")
             ],
             participantGUIDs: [participant])
         let record = ParticipantEntitiesInfo(
@@ -275,7 +357,7 @@ final class DDSTopicGraphTests: XCTestCase {
 
         // `readerOnly` has no writer listed but is still a participant of the domain.
         client.discoverySnapshotValue = DDSDiscoverySnapshot(
-            publications: [Self.publication(staying, 0x103, topic: "rt/chatter", type: "std_msgs::msg::dds_::String_")],
+            publications: [Self.endpoint(staying, 0x103, topic: "rt/chatter", type: "std_msgs::msg::dds_::String_")],
             participantGUIDs: [staying, readerOnly])
         _ = try await session.publisherEndpoints()
         XCTAssertEqual(session.discoveryInfo.participantsWithRecords, [staying, readerOnly])
@@ -302,7 +384,7 @@ final class DDSTopicGraphTests: XCTestCase {
         // The next read lists the newcomer's writer under its node.
         client.discoverySnapshotValue = DDSDiscoverySnapshot(
             publications: [
-                Self.publication(newcomer, 0x103, topic: "rt/chatter", type: "std_msgs::msg::dds_::String_")
+                Self.endpoint(newcomer, 0x103, topic: "rt/chatter", type: "std_msgs::msg::dds_::String_")
             ],
             participantGUIDs: [newcomer])
         let node = try await session.publisherEndpoints().first?.nodeName
@@ -326,7 +408,7 @@ final class DDSTopicGraphTests: XCTestCase {
             gidSize: 16)
         client.discoverySnapshotValue = DDSDiscoverySnapshot(
             publications: [
-                Self.publication(participant, 0x103, topic: "rt/chatter", type: "std_msgs::msg::dds_::String_")
+                Self.endpoint(participant, 0x103, topic: "rt/chatter", type: "std_msgs::msg::dds_::String_")
             ],
             participantGUIDs: [])
 
@@ -345,7 +427,7 @@ final class DDSTopicGraphTests: XCTestCase {
         let participant = try XCTUnwrap(client.participantGuidValue)
         // The mock does not loop the session's own record back to its reader.
         client.discoverySnapshotValue = DDSDiscoverySnapshot(
-            publications: [Self.publication(guid: writer, participant: participant, topic: "rt/ns/chatter")],
+            publications: [Self.endpoint(guid: writer, participant: participant, topic: "rt/ns/chatter")],
             participantGUIDs: [participant])
 
         let endpoints = try await session.publisherEndpoints()
@@ -367,7 +449,7 @@ final class DDSTopicGraphTests: XCTestCase {
         let otherParticipant = try XCTUnwrap(otherClient.participantGuidValue)
         observerClient.discoverySnapshotValue = DDSDiscoverySnapshot(
             publications: [
-                Self.publication(
+                Self.endpoint(
                     guid: writer, participant: otherParticipant, topic: "rt/robot/imu",
                     type: "sensor_msgs::msg::dds_::Imu_")
             ],
@@ -531,7 +613,7 @@ final class DDSTopicGraphTests: XCTestCase {
         let writer = Self.guid(participant, 0x103)
         client.discoverySnapshotValue = DDSDiscoverySnapshot(
             publications: [
-                Self.publication(participant, 0x103, topic: "rt/chatter", type: "std_msgs::msg::dds_::String_")
+                Self.endpoint(participant, 0x103, topic: "rt/chatter", type: "std_msgs::msg::dds_::String_")
             ],
             participantGUIDs: [participant])
         deliverRecord(
@@ -551,7 +633,7 @@ final class DDSTopicGraphTests: XCTestCase {
     }
 
     private func assertThrowsNotConnected(
-        _ body: () async throws -> [GraphPublisherEndpoint], file: StaticString = #filePath, line: UInt = #line
+        _ body: () async throws -> [GraphTopicEndpoint], file: StaticString = #filePath, line: UInt = #line
     ) async {
         do {
             _ = try await body()
@@ -576,20 +658,20 @@ final class DDSTopicGraphTests: XCTestCase {
         Array(participant.prefix(12)) + withUnsafeBytes(of: entityId.bigEndian, Array.init)
     }
 
-    private static func publication(
+    private static func endpoint(
         _ participant: [UInt8], _ entityId: UInt32, topic: String, type: String,
-        reliability: DDSDiscoveredPublication.Reliability = .reliable,
-        durability: DDSDiscoveredPublication.Durability = .volatile
-    ) -> DDSDiscoveredPublication {
-        DDSDiscoveredPublication(
+        reliability: DDSDiscoveredEndpoint.Reliability = .reliable,
+        durability: DDSDiscoveredEndpoint.Durability = .volatile
+    ) -> DDSDiscoveredEndpoint {
+        DDSDiscoveredEndpoint(
             endpointGUID: guid(participant, entityId), participantGUID: participant, topicName: topic,
             typeName: type, reliability: reliability, durability: durability)
     }
 
-    private static func publication(
+    private static func endpoint(
         guid: [UInt8], participant: [UInt8], topic: String, type: String = "std_msgs::msg::dds_::String_"
-    ) -> DDSDiscoveredPublication {
-        DDSDiscoveredPublication(
+    ) -> DDSDiscoveredEndpoint {
+        DDSDiscoveredEndpoint(
             endpointGUID: guid, participantGUID: participant, topicName: topic, typeName: type,
             reliability: .reliable, durability: .volatile)
     }

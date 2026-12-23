@@ -25,15 +25,16 @@ final class RclTopicGraphTests: XCTestCase {
     private func record(
         _ topic: String, type: String = "std_msgs/msg/String", reliability: Int32 = reliable,
         durability: Int32 = volatile, node: String = "talker", namespace: String = "/"
-    ) -> RclGraphPublisherRecord {
-        RclGraphPublisherRecord(
+    ) -> RclGraphEndpointRecord {
+        RclGraphEndpointRecord(
             topicName: topic, typeName: type, reliability: reliability, durability: durability,
             nodeName: node, nodeNamespace: namespace)
     }
 
     func testRmwConstantsMatchTheRmwEnums() {
-        XCTAssertEqual(RclGraphPublisherRecord.rmwReliabilityReliable, Self.reliable)
-        XCTAssertEqual(RclGraphPublisherRecord.rmwDurabilityTransientLocal, Self.transientLocal)
+        XCTAssertEqual(RclGraphEndpointRecord.rmwReliabilityReliable, Self.reliable)
+        XCTAssertEqual(RclGraphEndpointRecord.rmwReliabilityBestEffort, Self.bestEffort)
+        XCTAssertEqual(RclGraphEndpointRecord.rmwDurabilityTransientLocal, Self.transientLocal)
     }
 
     func testOnlyReliableReadsAsReliable() async throws {
@@ -52,6 +53,21 @@ final class RclTopicGraphTests: XCTestCase {
                 "/r0": .bestEffort, "/r1": .reliable, "/r2": .bestEffort, "/r3": .bestEffort, "/r4": .bestEffort,
                 "/r99": .bestEffort, "/r-1": .bestEffort,
             ])
+    }
+
+    /// The other way round for a subscription: it asks for what it reports.
+    func testOnlyBestEffortReadsAsBestEffortOfASubscription() async throws {
+        let client = MockRclClient()
+        client.graphSubscriptionRecords = [
+            Self.systemDefault, Self.reliable, Self.bestEffort, Self.unknown, Self.bestAvailable, 99, -1,
+        ].map { record("/r\($0)", reliability: $0, durability: Self.transientLocal) }
+        let session = try await openSession(client)
+
+        let endpoints = try await session.graphSnapshot().subscriptions
+
+        XCTAssertEqual(endpoints.filter { $0.reliability == .bestEffort }.map(\.topicName), ["/r2"])
+        XCTAssertEqual(endpoints.count, 7)
+        XCTAssertTrue(endpoints.allSatisfy { $0.durability == .transientLocal })
     }
 
     func testOnlyTransientLocalReadsAsTransientLocal() async throws {
@@ -86,8 +102,8 @@ final class RclTopicGraphTests: XCTestCase {
             record("/chatter", type: "std_msgs/msg/Int32"),
             // rmw's strings for a writer it cannot attribute are kept as they are.
             record(
-                "/raw", reliability: Self.bestEffort, node: GraphPublisherEndpoint.unknownNodeName,
-                namespace: GraphPublisherEndpoint.unknownNodeNamespace),
+                "/raw", reliability: Self.bestEffort, node: GraphTopicEndpoint.unknownNodeName,
+                namespace: GraphTopicEndpoint.unknownNodeNamespace),
         ]
         let session = try await openSession(client)
 
@@ -96,29 +112,30 @@ final class RclTopicGraphTests: XCTestCase {
         XCTAssertEqual(
             endpoints,
             [
-                GraphPublisherEndpoint(
+                GraphTopicEndpoint(
                     topicName: "/graph_ns/map", typeName: "nav_msgs/msg/OccupancyGrid", reliability: .reliable,
                     durability: .transientLocal, nodeName: "graph_pub", nodeNamespace: "/graph_ns"),
-                GraphPublisherEndpoint(
+                GraphTopicEndpoint(
                     topicName: "/fibonacci/_action/feedback",
                     typeName: "example_interfaces/action/Fibonacci_FeedbackMessage", reliability: .reliable,
                     durability: .volatile, nodeName: "graph_pub", nodeNamespace: "/graph_ns"),
-                GraphPublisherEndpoint(
+                GraphTopicEndpoint(
                     topicName: "/chatter", typeName: "std_msgs/msg/String", reliability: .reliable,
                     durability: .volatile, nodeName: "talker", nodeNamespace: "/"),
-                GraphPublisherEndpoint(
+                GraphTopicEndpoint(
                     topicName: "/chatter", typeName: "std_msgs/msg/Int32", reliability: .reliable,
                     durability: .volatile, nodeName: "talker", nodeNamespace: "/"),
-                GraphPublisherEndpoint(
+                GraphTopicEndpoint(
                     topicName: "/raw", typeName: "std_msgs/msg/String", reliability: .bestEffort,
                     durability: .volatile, nodeName: "_NODE_NAME_UNKNOWN_",
                     nodeNamespace: "_NODE_NAMESPACE_UNKNOWN_"),
             ])
     }
 
-    func testGraphSnapshotReadsPublishersAndServersThroughTheGraphNode() async throws {
+    func testGraphSnapshotReadsEveryListThroughTheGraphNode() async throws {
         let client = MockRclClient()
         client.graphRecords = [record("/chatter")]
+        client.graphSubscriptionRecords = [record("/cmd_vel", node: "base", namespace: "/gt")]
         client.graphServers = [
             GraphServiceServer(
                 serviceName: "/gt/dock", typeName: "std_srvs/srv/Trigger", nodeName: "base", nodeNamespace: "/gt")
@@ -129,11 +146,19 @@ final class RclTopicGraphTests: XCTestCase {
         let publishers = try await session.publisherEndpoints()
 
         XCTAssertEqual(graph.publishers, publishers)
+        XCTAssertEqual(
+            graph.subscriptions,
+            [
+                GraphTopicEndpoint(
+                    topicName: "/cmd_vel", typeName: "std_msgs/msg/String", reliability: .reliable,
+                    durability: .volatile, nodeName: "base", nodeNamespace: "/gt")
+            ])
         XCTAssertEqual(graph.serviceServers, client.graphServers)
         XCTAssertEqual(client.nodesCreated.map(\.name), ["_swift_ros2_graph"])
         let graphNode = try XCTUnwrap(client.nodeHandles.first)
-        XCTAssertTrue(client.graphServiceQueryNodes.allSatisfy { $0 === graphNode })
-        XCTAssertEqual(client.graphServiceQueryNodes.count, 1, "publisherEndpoints() must not ask for services")
+        // Once each: publisherEndpoints() asks for neither.
+        XCTAssertEqual(client.graphServiceQueryNodes.map { $0 === graphNode }, [true])
+        XCTAssertEqual(client.graphSubscriptionQueryNodes.map { $0 === graphNode }, [true])
     }
 
     func testAFailedServiceQueryFailsTheSnapshot() async throws {

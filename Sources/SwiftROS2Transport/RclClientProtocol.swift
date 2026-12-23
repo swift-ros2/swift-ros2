@@ -110,31 +110,35 @@ package struct RclActionClientCallbacks: Sendable {
     }
 }
 
-/// One publisher as rcl's graph reports it, with rmw's own QoS policy values.
+/// One publisher or subscription as rcl's graph reports it, with rmw's own QoS policy
+/// values.
 ///
 /// The client passes the values through unmapped; ``RclTransportSession`` turns
-/// them into the topic graph's reliability and durability.
-package struct RclGraphPublisherRecord: Sendable, Equatable {
-    /// `RMW_QOS_POLICY_RELIABILITY_RELIABLE`. Every other value (system default,
-    /// best effort, unknown, best available) reads as best effort.
+/// them into the graph's reliability and durability.
+package struct RclGraphEndpointRecord: Sendable, Equatable {
+    /// `RMW_QOS_POLICY_RELIABILITY_RELIABLE`. Of a publisher, every other value (system
+    /// default, best effort, unknown, best available) reads as best effort.
     package static let rmwReliabilityReliable: Int32 = 1
+    /// `RMW_QOS_POLICY_RELIABILITY_BEST_EFFORT`. Of a subscription, every other value
+    /// reads as reliable.
+    package static let rmwReliabilityBestEffort: Int32 = 2
     /// `RMW_QOS_POLICY_DURABILITY_TRANSIENT_LOCAL`. Every other value reads as
     /// volatile.
     package static let rmwDurabilityTransientLocal: Int32 = 1
 
     /// The absolute ROS topic name.
     package let topicName: String
-    /// The ROS type name of this publisher, for example `std_msgs/msg/String`.
+    /// The ROS type name of this endpoint, for example `std_msgs/msg/String`.
     package let typeName: String
     /// The `rmw_qos_reliability_policy_e` value.
     package let reliability: Int32
     /// The `rmw_qos_durability_policy_e` value.
     package let durability: Int32
     /// The node name rmw reports, `_NODE_NAME_UNKNOWN_` when it cannot attribute
-    /// the publisher.
+    /// the endpoint.
     package let nodeName: String
     /// The node namespace rmw reports, `_NODE_NAMESPACE_UNKNOWN_` when it cannot
-    /// attribute the publisher.
+    /// attribute the endpoint.
     package let nodeNamespace: String
 
     package init(
@@ -323,7 +327,11 @@ package protocol RclClientProtocol: Sendable {
     /// graph cache (`rcl_get_topic_names_and_types`, then
     /// `rcl_get_publishers_info_by_topic` per name). Not thread-safe for one
     /// node: the caller serializes calls and keeps `node` alive during one.
-    func graphPublishers(node: any RclNodeHandle) throws -> [RclGraphPublisherRecord]
+    func graphPublishers(node: any RclNodeHandle) throws -> [RclGraphEndpointRecord]
+
+    /// Every subscription in `node`'s view of the ROS graph, read as ``graphPublishers(node:)``
+    /// reads the publishers, with `rcl_get_subscriptions_info_by_topic`.
+    func graphSubscriptions(node: any RclNodeHandle) throws -> [RclGraphEndpointRecord]
 
     /// Every service server in `node`'s view of the ROS graph (`rcl_get_node_names`, then
     /// `rcl_get_service_names_and_types_by_node` per node), under the rules of
@@ -336,8 +344,13 @@ extension RclClientProtocol {
     package func publisherMatchedCount(_ publisher: any RclPublisherHandle) -> Int? { nil }
 
     /// Default: the client has no graph support.
-    package func graphPublishers(node: any RclNodeHandle) throws -> [RclGraphPublisherRecord] {
+    package func graphPublishers(node: any RclNodeHandle) throws -> [RclGraphEndpointRecord] {
         throw TransportError.unsupportedFeature("topic graph")
+    }
+
+    /// Default: the client has no graph support.
+    package func graphSubscriptions(node: any RclNodeHandle) throws -> [RclGraphEndpointRecord] {
+        throw TransportError.unsupportedFeature("graph")
     }
 
     /// Default: the client has no graph support.

@@ -17,16 +17,16 @@ private final class RclNodeBox: RclNodeHandle, @unchecked Sendable {
     init(_ ptr: OpaquePointer) { self.ptr = ptr }
 }
 
-/// Collects the publishers `crcl_graph_snapshot` reports. Only touched on the
-/// thread that runs the snapshot (the callback is synchronous).
+/// Collects the endpoints `crcl_graph_publishers` or `crcl_graph_subscriptions` reports.
+/// Only touched on the thread that runs the read (the callback is synchronous).
 private final class RclGraphCollector {
-    var records: [RclGraphPublisherRecord] = []
+    var records: [RclGraphEndpointRecord] = []
 }
 
-/// C-callable bridge matching `crcl_graph_publisher_callback_t`. `ctx` is an
-/// unretained `RclGraphCollector` kept alive by `graphPublishers(node:)` for the
-/// duration of the snapshot; the strings are copied before the call returns.
-private func rclGraphPublisherCallbackBridge(
+/// C-callable bridge matching `crcl_graph_endpoint_callback_t`. `ctx` is an
+/// unretained `RclGraphCollector` kept alive by `RclClient.graphEndpoints` for the
+/// duration of the read; the strings are copied before the call returns.
+private func rclGraphEndpointCallbackBridge(
     ctx: UnsafeMutableRawPointer?,
     topicName: UnsafePointer<CChar>?,
     topicType: UnsafePointer<CChar>?,
@@ -38,7 +38,7 @@ private func rclGraphPublisherCallbackBridge(
     guard let ctx, let topicName else { return }
     let collector = Unmanaged<RclGraphCollector>.fromOpaque(ctx).takeUnretainedValue()
     collector.records.append(
-        RclGraphPublisherRecord(
+        RclGraphEndpointRecord(
             topicName: String(cString: topicName),
             typeName: topicType.map { String(cString: $0) } ?? "",
             reliability: reliability,
@@ -48,7 +48,7 @@ private func rclGraphPublisherCallbackBridge(
 }
 
 /// Collects the service servers `crcl_graph_service_servers` reports, as
-/// ``RclGraphCollector`` does the publishers.
+/// ``RclGraphCollector`` does the endpoints.
 private final class RclGraphServiceCollector {
     var servers: [GraphServiceServer] = []
 }
@@ -1250,14 +1250,24 @@ package final class RclClient: RclClientProtocol, @unchecked Sendable {
         crcl_node_destroy(b.ptr)
     }
 
-    package func graphPublishers(node: any RclNodeHandle) throws -> [RclGraphPublisherRecord] {
+    package func graphPublishers(node: any RclNodeHandle) throws -> [RclGraphEndpointRecord] {
+        try graphEndpoints(node: node, read: crcl_graph_publishers)
+    }
+
+    package func graphSubscriptions(node: any RclNodeHandle) throws -> [RclGraphEndpointRecord] {
+        try graphEndpoints(node: node, read: crcl_graph_subscriptions)
+    }
+
+    private func graphEndpoints(
+        node: any RclNodeHandle,
+        read: (OpaquePointer?, crcl_graph_endpoint_callback_t?, UnsafeMutableRawPointer?) -> Int32
+    ) throws -> [RclGraphEndpointRecord] {
         guard let b = node as? RclNodeBox else {
-            throw TransportError.invalidConfiguration("graphPublishers: not a node of this client")
+            throw TransportError.invalidConfiguration("rcl graph: not a node of this client")
         }
         let collector = RclGraphCollector()
         let ret = withExtendedLifetime(collector) {
-            crcl_graph_snapshot(
-                b.ptr, rclGraphPublisherCallbackBridge, Unmanaged.passUnretained(collector).toOpaque())
+            read(b.ptr, rclGraphEndpointCallbackBridge, Unmanaged.passUnretained(collector).toOpaque())
         }
         guard ret == 0 else {
             throw TransportError.sessionUnhealthy("rcl graph query failed: \(lastError())")

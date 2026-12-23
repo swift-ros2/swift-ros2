@@ -132,10 +132,11 @@ private final class DDSReaderHandleBox: DDSReaderHandle {
 
 // MARK: - Discovery snapshot
 
-/// Collects one `dds_bridge_enumerate_publications` call's callbacks. Only touched
+/// Collects one `dds_bridge_enumerate_endpoints` call's callbacks. Only touched
 /// on the calling thread, during the call.
 private final class DDSDiscoveryCollector {
-    var publications: [DDSDiscoveredPublication] = []
+    var publications: [DDSDiscoveredEndpoint] = []
+    var subscriptions: [DDSDiscoveredEndpoint] = []
     var participants: [[UInt8]] = []
 }
 
@@ -144,21 +145,33 @@ private func ddsGUID(_ pointer: UnsafePointer<UInt8>?) -> [UInt8] {
     return Array(UnsafeBufferPointer(start: pointer, count: Int(DDS_BRIDGE_GUID_SIZE)))
 }
 
-/// C-callable bridge matching `dds_bridge_publication_callback_t`.
+/// C-callable bridge matching `dds_bridge_endpoint_callback_t`, for the writers.
 private func ddsPublicationCallbackBridge(
-    info: UnsafePointer<bridge_publication_info_t>?, context: UnsafeMutableRawPointer?
+    info: UnsafePointer<bridge_endpoint_info_t>?, context: UnsafeMutableRawPointer?
 ) {
-    guard let info = info?.pointee, let context, let topic = info.topic_name, let type = info.type_name else {
-        return
-    }
+    guard let endpoint = ddsDiscoveredEndpoint(info), let context else { return }
     let collector = Unmanaged<DDSDiscoveryCollector>.fromOpaque(context).takeUnretainedValue()
-    let reliability: DDSDiscoveredPublication.Reliability
+    collector.publications.append(endpoint)
+}
+
+/// C-callable bridge matching `dds_bridge_endpoint_callback_t`, for the readers.
+private func ddsSubscriptionCallbackBridge(
+    info: UnsafePointer<bridge_endpoint_info_t>?, context: UnsafeMutableRawPointer?
+) {
+    guard let endpoint = ddsDiscoveredEndpoint(info), let context else { return }
+    let collector = Unmanaged<DDSDiscoveryCollector>.fromOpaque(context).takeUnretainedValue()
+    collector.subscriptions.append(endpoint)
+}
+
+private func ddsDiscoveredEndpoint(_ info: UnsafePointer<bridge_endpoint_info_t>?) -> DDSDiscoveredEndpoint? {
+    guard let info = info?.pointee, let topic = info.topic_name, let type = info.type_name else { return nil }
+    let reliability: DDSDiscoveredEndpoint.Reliability
     switch info.reliability {
     case BRIDGE_DISCOVERED_RELIABILITY_RELIABLE: reliability = .reliable
     case BRIDGE_DISCOVERED_RELIABILITY_BEST_EFFORT: reliability = .bestEffort
     default: reliability = .unknown
     }
-    let durability: DDSDiscoveredPublication.Durability
+    let durability: DDSDiscoveredEndpoint.Durability
     switch info.durability {
     case BRIDGE_DISCOVERED_DURABILITY_VOLATILE: durability = .volatile
     case BRIDGE_DISCOVERED_DURABILITY_TRANSIENT_LOCAL: durability = .transientLocal
@@ -166,11 +179,10 @@ private func ddsPublicationCallbackBridge(
     case BRIDGE_DISCOVERED_DURABILITY_PERSISTENT: durability = .persistent
     default: durability = .unknown
     }
-    collector.publications.append(
-        DDSDiscoveredPublication(
-            endpointGUID: ddsGUID(info.endpoint_guid), participantGUID: ddsGUID(info.participant_guid),
-            topicName: String(cString: topic), typeName: String(cString: type),
-            reliability: reliability, durability: durability))
+    return DDSDiscoveredEndpoint(
+        endpointGUID: ddsGUID(info.endpoint_guid), participantGUID: ddsGUID(info.participant_guid),
+        topicName: String(cString: topic), typeName: String(cString: type),
+        reliability: reliability, durability: durability)
 }
 
 /// C-callable bridge matching `dds_bridge_participant_callback_t`.
@@ -394,8 +406,8 @@ package final class DDSClient: DDSClientProtocol {
         return box.withReader { r in Self.readGUID { dds_bridge_reader_get_guid(r, $0) } } ?? nil
     }
 
-    /// Reads the builtin `DCPSPublication` and `DCPSParticipant` topics through the
-    /// bridge. Holds the client lock, so it never races `destroySession`; the bridge
+    /// Reads the builtin `DCPSPublication`, `DCPSSubscription` and `DCPSParticipant` topics
+    /// through the bridge. Holds the client lock, so it never races `destroySession`; the bridge
     /// calls back synchronously and the callbacks only append to the collector.
     package func discoverySnapshot() throws -> DDSDiscoverySnapshot {
         lock.lock()
@@ -404,14 +416,16 @@ package final class DDSClient: DDSClientProtocol {
 
         let collector = DDSDiscoveryCollector()
         let rc = withExtendedLifetime(collector) {
-            dds_bridge_enumerate_publications(
-                s, ddsPublicationCallbackBridge, ddsParticipantCallbackBridge,
+            dds_bridge_enumerate_endpoints(
+                s, ddsPublicationCallbackBridge, ddsSubscriptionCallbackBridge, ddsParticipantCallbackBridge,
                 Unmanaged.passUnretained(collector).toOpaque())
         }
         guard rc == 0 else {
             throw DDSError.discoveryFailed(String(cString: dds_bridge_get_last_error()))
         }
-        return DDSDiscoverySnapshot(publications: collector.publications, participantGUIDs: collector.participants)
+        return DDSDiscoverySnapshot(
+            publications: collector.publications, subscriptions: collector.subscriptions,
+            participantGUIDs: collector.participants)
     }
 
     /// Runs a bridge GUID query into a fresh `DDS_BRIDGE_GUID_SIZE`-byte buffer.

@@ -34,6 +34,25 @@ final class ZenohEntityTokenTests: XCTestCase {
         }
     }
 
+    /// A subscription asks, a publisher offers: a reliability that is neither RELIABLE nor
+    /// BEST_EFFORT must not make a subscription look less demanding, nor a publisher better.
+    func testAnUnknownReliabilityIsReliableOfASubscriptionOnly() throws {
+        for (field, subscription, publisher) in [
+            ("", QoSPolicy.Reliability.reliable, QoSPolicy.Reliability.reliable), ("1", .reliable, .reliable),
+            ("2", .bestEffort, .bestEffort), ("0", .reliable, .bestEffort), ("4", .reliable, .bestEffort),
+            ("x", .reliable, .bestEffort),
+        ] {
+            func reliability(_ kind: String) throws -> QoSPolicy.Reliability {
+                let token =
+                    "@ros2_lv/0/z/1/2/\(kind)/%/%/n/%t/std_msgs::msg::dds_::String_/\(messageHash)/"
+                    + "\(field)::,10:,:,:,,"
+                return try XCTUnwrap(ZenohWireCodec.parseEntityToken(token)?.endpoint, token).reliability
+            }
+            XCTAssertEqual(try reliability("MS"), subscription, "MS '\(field)'")
+            XCTAssertEqual(try reliability("MP"), publisher, "MP '\(field)'")
+        }
+    }
+
     func testANodeTokenRoundTripsWithoutAnEndpoint() {
         for (namespace, expected) in [("", "/"), ("/", "/"), ("/a/b", "/a/b")] {
             let token = ZenohWireCodec(distro: .jazzy).makeNodeLivelinessToken(

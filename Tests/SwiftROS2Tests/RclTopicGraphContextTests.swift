@@ -13,13 +13,13 @@ final class RclTopicGraphContextTests: XCTestCase {
         seam.graphRecords = [
             // rmw values: reliability 1 reliable, 2 best effort, 0 system default;
             // durability 1 transient local, 2 volatile, 3 unknown.
-            RclGraphPublisherRecord(
+            RclGraphEndpointRecord(
                 topicName: "/graph_ns/scan", typeName: "sensor_msgs/msg/LaserScan", reliability: 2,
                 durability: 2, nodeName: "graph_pub", nodeNamespace: "/graph_ns"),
-            RclGraphPublisherRecord(
+            RclGraphEndpointRecord(
                 topicName: "/graph_ns/map", typeName: "nav_msgs/msg/OccupancyGrid", reliability: 1,
                 durability: 1, nodeName: "graph_pub", nodeNamespace: "/graph_ns"),
-            RclGraphPublisherRecord(
+            RclGraphEndpointRecord(
                 topicName: "/graph_ns/map", typeName: "nav_msgs/msg/OccupancyGrid", reliability: 0,
                 durability: 3, nodeName: "_NODE_NAME_UNKNOWN_", nodeNamespace: "_NODE_NAMESPACE_UNKNOWN_"),
         ]

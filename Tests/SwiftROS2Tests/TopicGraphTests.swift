@@ -9,8 +9,8 @@ final class TopicGraphTests: XCTestCase {
         _ topic: String, type: String = "std_msgs/msg/String",
         _ reliability: TransportQoS.Reliability = .reliable, _ durability: TransportQoS.Durability = .volatile,
         node: String = "talker", namespace: String = "/"
-    ) -> GraphPublisherEndpoint {
-        GraphPublisherEndpoint(
+    ) -> GraphTopicEndpoint {
+        GraphTopicEndpoint(
             topicName: topic, typeName: type, reliability: reliability, durability: durability, nodeName: node,
             nodeNamespace: namespace)
     }
@@ -97,8 +97,8 @@ final class TopicGraphTests: XCTestCase {
         let session = MockTopicGraphSession()
         session.endpoints = [
             endpoint(
-                "/rt", node: GraphPublisherEndpoint.unknownNodeName,
-                namespace: GraphPublisherEndpoint.unknownNodeNamespace)
+                "/rt", node: GraphTopicEndpoint.unknownNodeName,
+                namespace: GraphTopicEndpoint.unknownNodeNamespace)
         ]
         let ctx = try await context(session)
 

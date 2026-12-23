@@ -32,7 +32,7 @@ final class ZenohPublisherTokenGoldenTests: XCTestCase {
                 forResource: "rmw_zenoh_mp_tokens_\(distro)", withExtension: "txt", subdirectory: "Fixtures"),
             file: file, line: line)
         var tokens: [String] = []
-        var expected: [ZenohPublisherTokenInfo] = []
+        var expected: [ZenohTopicTokenInfo] = []
         for row in try String(contentsOf: url, encoding: .utf8).split(separator: "\n") where !row.hasPrefix("#") {
             let fields = row.split(separator: "\t", omittingEmptySubsequences: false).map(String.init)
             switch fields.first {
@@ -41,7 +41,7 @@ final class ZenohPublisherTokenGoldenTests: XCTestCase {
             case "expect":
                 XCTAssertEqual(fields.count, 7, "\(row)", file: file, line: line)
                 expected.append(
-                    ZenohPublisherTokenInfo(
+                    ZenohTopicTokenInfo(
                         topicName: fields[1], typeName: fields[2],
                         reliability: fields[3] == "reliable" ? .reliable : .bestEffort,
                         durability: fields[4] == "transientLocal" ? .transientLocal : .volatile,

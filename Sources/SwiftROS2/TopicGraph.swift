@@ -4,20 +4,22 @@
 import Foundation
 import SwiftROS2Transport
 
-/// The QoS and the owning node of one publisher in the ROS graph.
+/// The QoS and the owning node of one publisher or subscription in the ROS graph.
 ///
-/// The values are what the transport could observe. A reliability it cannot read as
-/// RELIABLE is reported as `.bestEffort`, and a durability it cannot read as
+/// The values are what the transport could observe. Of a publisher, a reliability it cannot
+/// read as RELIABLE is reported as `.bestEffort`, and a durability it cannot read as
 /// TRANSIENT_LOCAL (or a stronger DDS durability) as `.volatile`, so a subscriber QoS
-/// derived from these values never asks for more than a publisher offers.
+/// derived from these values never asks for more than a publisher offers. Of a subscription,
+/// a reliability it cannot read is reported as `.reliable`, so a publisher QoS derived from
+/// it never offers less than the subscription asks for.
 public struct EndpointQoS: Sendable, Equatable {
-    /// The publisher's reliability.
+    /// The endpoint's reliability: what a publisher offers, or what a subscription asks for.
     public let reliability: QoSProfile.Reliability
-    /// The publisher's durability. `.transientLocal` means late joiners can get its
-    /// cached samples.
+    /// The endpoint's durability. `.transientLocal` means late joiners can get a publisher's
+    /// cached samples, or that a subscription asks for them.
     public let durability: QoSProfile.Durability
-    /// The name of the node that owns the publisher, or `_NODE_NAME_UNKNOWN_` when the
-    /// transport cannot attribute it (for example a DDS writer whose participant does not
+    /// The name of the node that owns the endpoint, or `_NODE_NAME_UNKNOWN_` when the
+    /// transport cannot attribute it (for example a DDS endpoint whose participant does not
     /// publish `ros_discovery_info`).
     public let nodeName: String
     /// The absolute namespace of that node (`/` for the root namespace), or
@@ -78,7 +80,8 @@ extension ROS2Context {
     /// carry `_NODE_NAME_UNKNOWN_` until its node's `ros_discovery_info` record arrives.
     /// Poll; do not read an early empty or partial result as "nothing is published".
     ///
-    /// ``graph()`` lists the same topics together with the domain's services.
+    /// ``graph()`` lists the same topics together with the subscribed ones and the domain's
+    /// services.
     ///
     /// The call does not observe task cancellation: on wire Zenoh it returns or throws
     /// within the 1.5 s wait, and on wire DDS and RCL the cache read is short. The DDS and
@@ -99,7 +102,7 @@ extension ROS2Context {
 
     /// Groups `endpoints` by topic name and type and sorts the groups and their
     /// publishers, the shape ``topicGraph()`` returns on every transport.
-    static func topics(from endpoints: [GraphPublisherEndpoint]) -> [TopicInfo] {
+    static func topics(from endpoints: [GraphTopicEndpoint]) -> [TopicInfo] {
         struct Key: Hashable {
             let name: String
             let typeName: String
@@ -115,7 +118,7 @@ extension ROS2Context {
 }
 
 extension EndpointQoS {
-    init(graphEndpoint endpoint: GraphPublisherEndpoint) {
+    init(graphEndpoint endpoint: GraphTopicEndpoint) {
         self.init(
             reliability: endpoint.reliability == .reliable ? .reliable : .bestEffort,
             durability: endpoint.durability == .transientLocal ? .transientLocal : .volatile,

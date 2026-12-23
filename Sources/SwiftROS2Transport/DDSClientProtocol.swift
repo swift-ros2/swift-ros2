@@ -79,11 +79,11 @@ package struct DDSBridgeQoSConfig: Sendable {
 
 // MARK: - Discovery snapshot
 
-/// One writer of the domain as CycloneDDS discovery lists it (the builtin
-/// `DCPSPublication` topic): the session's own writers, those of other participants in
-/// the process, and remote ones.
-package struct DDSDiscoveredPublication: Sendable, Equatable {
-    /// The writer's reliability as discovered.
+/// One writer or reader of the domain as CycloneDDS discovery lists it (the builtin
+/// `DCPSPublication` and `DCPSSubscription` topics): the session's own endpoints, those of
+/// other participants in the process, and remote ones.
+package struct DDSDiscoveredEndpoint: Sendable, Equatable {
+    /// The endpoint's reliability as discovered.
     package enum Reliability: Sendable, Equatable {
         case reliable
         case bestEffort
@@ -91,7 +91,7 @@ package struct DDSDiscoveredPublication: Sendable, Equatable {
         case unknown
     }
 
-    /// The writer's durability as discovered.
+    /// The endpoint's durability as discovered.
     package enum Durability: Sendable, Equatable {
         case volatile
         case transientLocal
@@ -101,10 +101,10 @@ package struct DDSDiscoveredPublication: Sendable, Equatable {
         case unknown
     }
 
-    /// The writer's 16-byte GUID, the form `dds_get_guid` returns and
-    /// `ros_discovery_info` carries as a writer gid.
+    /// The endpoint's 16-byte GUID, the form `dds_get_guid` returns and
+    /// `ros_discovery_info` carries as a writer or reader gid.
     package let endpointGUID: [UInt8]
-    /// The 16-byte GUID of the writer's participant.
+    /// The 16-byte GUID of the endpoint's participant.
     package let participantGUID: [UInt8]
     /// The DDS topic name, for example `rt/chatter`.
     package let topicName: String
@@ -133,13 +133,20 @@ package struct DDSDiscoveredPublication: Sendable, Equatable {
 /// What a session's participant has discovered in its domain at one moment.
 package struct DDSDiscoverySnapshot: Sendable, Equatable {
     /// Every alive writer, in no particular order.
-    package let publications: [DDSDiscoveredPublication]
-    /// The 16-byte GUIDs of every alive participant, read after the writers, so the
-    /// participant of every listed writer is listed.
+    package let publications: [DDSDiscoveredEndpoint]
+    /// Every alive reader, in no particular order.
+    package let subscriptions: [DDSDiscoveredEndpoint]
+    /// The 16-byte GUIDs of every alive participant, read after the writers and readers, so
+    /// the participant of every listed endpoint is listed.
     package let participantGUIDs: [[UInt8]]
 
-    package init(publications: [DDSDiscoveredPublication] = [], participantGUIDs: [[UInt8]] = []) {
+    package init(
+        publications: [DDSDiscoveredEndpoint] = [],
+        subscriptions: [DDSDiscoveredEndpoint] = [],
+        participantGUIDs: [[UInt8]] = []
+    ) {
         self.publications = publications
+        self.subscriptions = subscriptions
         self.participantGUIDs = participantGUIDs
     }
 }
@@ -277,12 +284,13 @@ package protocol DDSClientProtocol: AnyObject {
     /// The reader's 16-byte DDS endpoint GUID, or `nil` when unknown.
     func readerGUID(_ reader: any DDSReaderHandle) -> [UInt8]?
 
-    /// Every writer and participant the session's participant has discovered in its
-    /// domain, read from the builtin `DCPSPublication` and `DCPSParticipant` topics.
+    /// Every writer, reader and participant the session's participant has discovered in its
+    /// domain, read from the builtin `DCPSPublication`, `DCPSSubscription` and
+    /// `DCPSParticipant` topics.
     ///
     /// Blocks briefly on the builtin readers; call it off the cooperative pool. The
     /// default returns an empty snapshot, so conformers without discovery access list
-    /// no publishers.
+    /// nothing.
     ///
     /// - Throws: ``DDSError/notConnected`` when there is no session.
     func discoverySnapshot() throws -> DDSDiscoverySnapshot
@@ -311,6 +319,6 @@ extension DDSClientProtocol {
     /// Default: unknown, so the reader is left out of `ros_discovery_info`.
     package func readerGUID(_ reader: any DDSReaderHandle) -> [UInt8]? { nil }
 
-    /// Default: nothing discovered, so the topic graph lists no publishers.
+    /// Default: nothing discovered, so the graph is empty.
     package func discoverySnapshot() throws -> DDSDiscoverySnapshot { DDSDiscoverySnapshot() }
 }
