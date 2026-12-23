@@ -14,7 +14,7 @@ inputs:
     description: SHA-256 hex string of the bundle, from the same page.
     required: true
   ndk-path:
-    description: Path of an installed Android NDK (r27 or newer).
+    description: Path of an installed Android NDK (r30 for the Swift 6.4 SDK; its runtime does not load with the libc++ of an older NDK).
     required: true
 
 runs:

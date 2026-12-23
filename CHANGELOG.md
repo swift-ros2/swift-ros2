@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- **Android builds need NDK r30, and the README and the CI now use it.** With NDK r27c, which the CI built with and the README allowed ("NDK ≥ r27"), the package compiles and nothing starts on a device: `libswiftCore.so` and `libswift_Concurrency.so` of the Swift 6.4.2 Android SDK call `std::__ndk1::__hash_memory`, which the `libc++_shared.so` of r27c does not export, so the loader stops with `cannot locate symbol "_ZNSt6__ndk113__hash_memoryEPKvm"`. The libc++ of r30 exports it. No source change. With r30 the package's tests ran on Android for the first time (x86_64 emulator; Android 9, Android 15, and Android 15 with 16 KB pages): 806 tests, no failure, including the tests that talk to a Zenoh router.
+
 ## [3.3.0] - 2026-12-10
 
 Minor release: wire Zenoh notices a lost router in seconds and sends and receives 16 KB batches over TCP, as the 3.3.0-rc.1 and 3.3.0-rc.2 entries below list. No public declaration changes, and no code needs to change; the 3.2.x → 3.3.0 row of [`MIGRATION.md`](MIGRATION.md) says what callers see sooner. Windows gets the 16 KB batches but neither link fix, because both are in zenoh-pico's POSIX TCP link: the 3.3.0-rc.1 entry said it got the first, and is corrected. The code is 3.3.0-rc.2. The release carries the four xcframeworks of 3.3.0-rc.1 unchanged, because nothing they are built from changed; `Package.swift` keeps `CZenohPico` on the 3.3.0-rc.1 assets and the other three binary targets on the 2.3.0 assets. Conduit, built against 3.3.0-rc.2, was checked on an iPhone 15 Pro: every sensor topic at its rate over `rmw_zenohd` (Jazzy); the router killed and restarted, with the loss noticed in 0.06 s and no CPU burst (3.2.0 kept more than three cores busy for 2 s there) and every publisher back 2.4 to 3.0 s after the router; and wire DDS against a ROS 2 Humble host over `rmw_cyclonedds_cpp`.
