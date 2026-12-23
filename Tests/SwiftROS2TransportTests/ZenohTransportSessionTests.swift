@@ -485,8 +485,25 @@ final class ZenohTransportSessionTests: XCTestCase {
             XCTAssertEqual(client.subscriptions.map(\.key), [key], "\(distro)")
             XCTAssertEqual(query.keyExpr, key + "/@adv/**", "\(distro)")
             XCTAssertEqual(query.parameters, "_anyke;_max=1", "\(distro)")
-            XCTAssertEqual(query.timeoutMs, ZenohTransportSession.historyQueryTimeoutMs)
+            XCTAssertEqual(query.timeoutMs, 5000)
         }
+    }
+
+    func testTheHistoryQueryWaitsAsLongAsTheOptionsSay() async throws {
+        let expected: [(Duration, UInt32)] = [
+            (.seconds(30), 30_000), (.milliseconds(250), 250),
+            // 0 would mean zenoh-pico's own 10 s.
+            (.zero, 1), (.microseconds(300), 1), (.seconds(-2), 1), (.seconds(Int64.max), .max),
+        ]
+        let (session, client) = try await openSession(wireMode: .jazzy)
+        for (timeout, _) in expected {
+            _ = try session.createSubscriber(
+                topic: "/map", typeName: "nav_msgs/msg/OccupancyGrid", typeHash: "RIHS01_map",
+                qos: TransportQoS(reliability: .reliable, durability: .transientLocal, history: .keepLast(1)),
+                nodeName: nil, nodeNamespace: nil, options: TransportSubscriberOptions(historyTimeout: timeout)
+            ) { _, _ in }
+        }
+        XCTAssertEqual(client.historyQueries.map(\.timeoutMs), expected.map(\.1))
     }
 
     func testKeepAllTransientLocalSubscriberAsksForTheWholeCache() async throws {

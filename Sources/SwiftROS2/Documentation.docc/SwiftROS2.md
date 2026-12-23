@@ -59,6 +59,7 @@ identical on both backends.
 - <doc:Subscriptions>
 - ``ROS2Subscription``
 - ``SubscriptionDelivery``
+- ``SubscriptionOptions``
 
 ### Graph
 

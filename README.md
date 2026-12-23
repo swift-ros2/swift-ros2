@@ -74,8 +74,21 @@ With `.latestOnly` the transport's receive thread only stores the raw payload in
 
 The `handler:` overload, with either delivery mode, attaches the handler before the transport subscriber exists, so nothing that arrives during creation is missed. That includes the cached samples a transient-local subscription gets from publishers that published before it joined:
 
-- **Wire Zenoh** (since 3.0.0): a subscription with `durability: .transientLocal` queries the caches of the topic's transient-local publishers (rmw_zenoh_cpp's advanced publishers, and Swift ones) once, when it is created, and delivers the replies before the live samples that arrived meanwhile. The query waits at most 5 s, and up to 1000 live samples are held while it runs. A publisher that appears later is not queried; its later publishes reach the subscription directly. A volatile publisher has no cache, so the subscription gets its live samples only.
+- **Wire Zenoh** (since 3.0.0): a subscription with `durability: .transientLocal` queries the caches of the topic's transient-local publishers (rmw_zenoh_cpp's advanced publishers, and Swift ones) once, when it is created, and delivers the replies before the live samples that arrived meanwhile. The query waits at most 5 s, or as long as `SubscriptionOptions.historyTimeout` says, and up to 1000 live samples are held while it runs. A publisher that appears later is not queried; its later publishes reach the subscription directly. A volatile publisher has no cache, so the subscription gets its live samples only.
 - **Wire DDS and RCL**: CycloneDDS and rmw replay the cached samples while the reader is created.
+
+A latched message that is large for its network, a point cloud map over Wi-Fi for example, can take longer than those 5 s and is then lost. The overload that takes `options:` (3.4 and later) waits longer:
+
+```swift
+let map = try await node.createSubscription(
+    PointCloud2.self, topic: "map/pointcloud", qos: .latched, delivery: .latestOnly,
+    options: SubscriptionOptions(historyTimeout: .seconds(30))
+) { cloud in
+    show(cloud)
+}
+```
+
+The query ends as soon as every cache has answered, so a longer time costs nothing while they do. If one never answers, the subscription delivers nothing until the time is over. The option has no effect on DDS and RCL, and none on a volatile subscription.
 
 ### Graph
 
@@ -211,7 +224,7 @@ Qualifiers:
 
 ## API stability
 
-2.0.0 opened the [SemVer](https://semver.org/spec/v2.0.0.html) contract that 1.0.0 inaugurated, and 3.x continues it: no minor or patch release breaks the public API; breaking changes require a major bump. The frozen 3.x surface covers the products of this package: `ROS2Context`, `ROS2Node`, `ROS2Publisher`, `ROS2Subscription`, `ROS2Service`, `ROS2Client`, `ROS2ActionServer`, `ROS2ActionClient`, `QoSProfile`, `TransportConfig`, the 3.1 additions `SubscriptionDelivery`, `TopicInfo`, `EndpointQoS` and `ActionWrappedResult`, the 3.4 additions `ROS2Graph` and `ServiceInfo`, and the public `SwiftROS2Wire` / `SwiftROS2Transport` types (the transport sessions, the RCL client and the action transport plumbing are `package`, not part of it). Message types follow [swift-ros2-common-interfaces](https://github.com/swift-ros2/swift-ros2-common-interfaces)' own 1.x contract, and the CDR codec and protocols follow [swift-ros2-rosidl](https://github.com/swift-ros2/swift-ros2-rosidl)'s. Retiring the internal wire fallback per platform in minors is non-breaking. See [`MIGRATION.md`](MIGRATION.md) for the 2.x → 3.0 split (including the API removed before the 3.0 freeze and the changes ROS 2 tools see on the wire), the 1.x → 2.0 wire-client removal and the internal-plumbing demotions made at the 1.0 cut. New ROS 2 distributions are added to `ROS2Distro` in minor releases (the yearly May release), so code that switches over `ROS2Distro` must include a `default` branch.
+2.0.0 opened the [SemVer](https://semver.org/spec/v2.0.0.html) contract that 1.0.0 inaugurated, and 3.x continues it: no minor or patch release breaks the public API; breaking changes require a major bump. The frozen 3.x surface covers the products of this package: `ROS2Context`, `ROS2Node`, `ROS2Publisher`, `ROS2Subscription`, `ROS2Service`, `ROS2Client`, `ROS2ActionServer`, `ROS2ActionClient`, `QoSProfile`, `TransportConfig`, the 3.1 additions `SubscriptionDelivery`, `TopicInfo`, `EndpointQoS` and `ActionWrappedResult`, the 3.4 additions `ROS2Graph`, `ServiceInfo` and `SubscriptionOptions`, and the public `SwiftROS2Wire` / `SwiftROS2Transport` types (the transport sessions, the RCL client and the action transport plumbing are `package`, not part of it). Message types follow [swift-ros2-common-interfaces](https://github.com/swift-ros2/swift-ros2-common-interfaces)' own 1.x contract, and the CDR codec and protocols follow [swift-ros2-rosidl](https://github.com/swift-ros2/swift-ros2-rosidl)'s. Retiring the internal wire fallback per platform in minors is non-breaking. See [`MIGRATION.md`](MIGRATION.md) for the 2.x → 3.0 split (including the API removed before the 3.0 freeze and the changes ROS 2 tools see on the wire), the 1.x → 2.0 wire-client removal and the internal-plumbing demotions made at the 1.0 cut. New ROS 2 distributions are added to `ROS2Distro` in minor releases (the yearly May release), so code that switches over `ROS2Distro` must include a `default` branch.
 
 ## Features
 

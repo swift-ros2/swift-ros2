@@ -88,7 +88,8 @@ public final class ROS2Node: @unchecked Sendable {
         topic: String,
         qos: QoSProfile = .sensorData
     ) async throws -> ROS2Subscription<M> {
-        try makeSubscription(messageType, topic: topic, qos: qos, delivery: .stream, handler: nil)
+        try makeSubscription(
+            messageType, topic: topic, qos: qos, delivery: .stream, options: SubscriptionOptions(), handler: nil)
     }
 
     /// Creates a subscription with the given delivery mode.
@@ -99,7 +100,8 @@ public final class ROS2Node: @unchecked Sendable {
     public func createSubscription<M: CDRDecodable & ROS2MessageType>(
         _ type: M.Type, topic: String, qos: QoSProfile, delivery: SubscriptionDelivery
     ) async throws -> ROS2Subscription<M> {
-        try makeSubscription(type, topic: topic, qos: qos, delivery: delivery, handler: nil)
+        try makeSubscription(
+            type, topic: topic, qos: qos, delivery: delivery, options: SubscriptionOptions(), handler: nil)
     }
 
     /// Creates a subscription whose handler is attached before the transport subscriber
@@ -115,10 +117,20 @@ public final class ROS2Node: @unchecked Sendable {
         _ type: M.Type, topic: String, qos: QoSProfile, delivery: SubscriptionDelivery,
         handler: @escaping @Sendable (M) -> Void
     ) async throws -> ROS2Subscription<M> {
-        try makeSubscription(type, topic: topic, qos: qos, delivery: delivery, handler: handler)
+        try makeSubscription(
+            type, topic: topic, qos: qos, delivery: delivery, options: SubscriptionOptions(), handler: handler)
     }
 
-    /// The one implementation behind the three `createSubscription` overloads. The
+    /// Creates the subscription of ``createSubscription(_:topic:qos:delivery:handler:)`` with
+    /// `options`, for example a longer wait for a large latched message on wire Zenoh.
+    public func createSubscription<M: CDRDecodable & ROS2MessageType>(
+        _ type: M.Type, topic: String, qos: QoSProfile, delivery: SubscriptionDelivery,
+        options: SubscriptionOptions, handler: @escaping @Sendable (M) -> Void
+    ) async throws -> ROS2Subscription<M> {
+        try makeSubscription(type, topic: topic, qos: qos, delivery: delivery, options: options, handler: handler)
+    }
+
+    /// The one implementation behind the four `createSubscription` overloads. The
     /// subscription, with its delivery mode and handler, exists before the transport
     /// subscriber, so a sample delivered during `createSubscriber` finds the handler.
     private func makeSubscription<M: CDRDecodable & ROS2MessageType>(
@@ -126,6 +138,7 @@ public final class ROS2Node: @unchecked Sendable {
         topic: String,
         qos: QoSProfile,
         delivery: SubscriptionDelivery,
+        options: SubscriptionOptions,
         handler userHandler: (@Sendable (M) -> Void)?
     ) throws -> ROS2Subscription<M> {
         let fullTopic = buildFullTopic(topic)
@@ -162,6 +175,7 @@ public final class ROS2Node: @unchecked Sendable {
                 qos: transportQoS,
                 nodeName: name,
                 nodeNamespace: namespace,
+                options: options.transportOptions,
                 handler: handler
             )
         } else {

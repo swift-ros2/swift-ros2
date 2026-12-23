@@ -17,6 +17,20 @@ extension ZenohTransportSession {
             handler: handler)
     }
 
+    package func createSubscriber(
+        topic: String,
+        typeName: String,
+        typeHash: String?,
+        qos: TransportQoS,
+        nodeName: String?,
+        nodeNamespace: String?,
+        handler: @escaping @Sendable (Data, UInt64) -> Void
+    ) throws -> any TransportSubscriber {
+        try createSubscriber(
+            topic: topic, typeName: typeName, typeHash: typeHash, qos: qos, nodeName: nodeName,
+            nodeNamespace: nodeNamespace, options: TransportSubscriberOptions(), handler: handler)
+    }
+
     /// Subscribe for the node `nodeName` in `nodeNamespace` and announce the
     /// subscription with an `MS` token under that node.
     package func createSubscriber(
@@ -26,6 +40,7 @@ extension ZenohTransportSession {
         qos: TransportQoS,
         nodeName: String?,
         nodeNamespace: String?,
+        options: TransportSubscriberOptions,
         handler: @escaping @Sendable (Data, UInt64) -> Void
     ) throws -> any TransportSubscriber {
         let (config, codec) = try openState()
@@ -81,28 +96,27 @@ extension ZenohTransportSession {
 
         if let historyGate {
             fetchHistory(
-                codec: codec, keyExpr: keyExpr, maxSamples: qos.historyMaxSamples, into: historyGate)
+                codec: codec, keyExpr: keyExpr, maxSamples: qos.historyMaxSamples, timeout: options.historyTimeout,
+                into: historyGate)
         }
 
         return ZenohTransportSubscriberWrapper(
             handles: handles, livelinessToken: livelinessToken, historyGate: historyGate, topic: topic)
     }
 
-    /// How long a late joiner waits for the publishers' caches before it lets live
-    /// samples through. The router answers as soon as every cache has replied.
-    package static let historyQueryTimeoutMs: UInt32 = 5000
-
     /// Query the caches of the topic's transient-local publishers (rmw_zenoh advanced
-    /// publishers) and hand the replies to `gate`. Best effort: without an answer the
-    /// subscription still receives live samples.
+    /// publishers) and hand the replies to `gate`, which lets live samples through when the
+    /// query ends: once every cache has replied, or after `timeout`. Best effort: without an
+    /// answer the subscription still receives live samples.
     private func fetchHistory(
-        codec: ZenohWireCodec, keyExpr: String, maxSamples: Int?, into gate: ZenohHistoryGate
+        codec: ZenohWireCodec, keyExpr: String, maxSamples: Int?, timeout: Duration, into gate: ZenohHistoryGate
     ) {
         do {
             try client.getHistory(
                 keyExpr: codec.makeHistoryQueryKeyExpr(keyExpr),
                 parameters: codec.makeHistoryQueryParameters(maxSamples: maxSamples),
-                timeoutMs: Self.historyQueryTimeoutMs,
+                // zenoh-pico takes 0 as its own default, 10 s.
+                timeoutMs: max(1, timeout.zenohQueryTimeoutMs),
                 handler: { reply in
                     if case .success(let sample) = reply { gate.receiveHistory(sample) }
                 },

@@ -48,6 +48,21 @@ final class PublicSurfaceTests: XCTestCase {
         _ = subscribe
     }
 
+    /// 3.4: the overload that takes ``SubscriptionOptions``; compile-only. `options:` has no
+    /// default, so the calls above still resolve to the 3.1 methods.
+    func testSubscriptionOptionsOverloadCompiles() {
+        let subscribe: (ROS2Node) async throws -> Void = { node in
+            var options = SubscriptionOptions()
+            options.historyTimeout = .seconds(30)
+            let map = try await node.createSubscription(
+                GoalStatusArray.self, topic: "map", qos: .latched, delivery: .latestOnly, options: options
+            ) { _ in }
+            map.cancel()
+        }
+        _ = subscribe
+        XCTAssertEqual(SubscriptionOptions(), SubscriptionOptions(historyTimeout: .seconds(5)))
+    }
+
     func testUmbrellaReexportsRosidl() throws {
         let encoder = CDREncoder()
         encoder.writeEncapsulationHeader()

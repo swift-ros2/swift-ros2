@@ -199,6 +199,62 @@ final class ZenohLargeMessageTests: XCTestCase {
             }
             XCTAssertTrue(subscriberSession.isSessionHealthy())
         }
+
+        /// A latched message that takes longer to arrive than the subscriber waits for the
+        /// publishers' caches is lost, and a longer wait receives it. Both subscribers reach the
+        /// router through a 1 MB/s proxy of their own, so 3 MB take about 3 s. Requires
+        /// `ZENOH_ROUTER`. Skips otherwise.
+        func testALongerHistoryTimeoutReceivesALargeLatchedMessageOverASlowLink() async throws {
+            guard let router = ProcessInfo.processInfo.environment["ZENOH_ROUTER"], !router.isEmpty else {
+                throw XCTSkip("Set ZENOH_ROUTER to run this test (for example tcp/192.168.1.85:7447)")
+            }
+            try Self.requireFragmentLimit()
+
+            let latched = TransportQoS(reliability: .reliable, durability: .transientLocal, history: .keepLast(1))
+            let topic = "/history_timeout_\(UUID().uuidString.prefix(8))/map"
+            let open = { (locator: String) async throws -> ZenohTransportSession in
+                let session = ZenohTransportSession(client: ZenohClient())
+                try await session.open(config: .zenoh(locator: locator, domainId: 73, wireMode: .jazzy))
+                return session
+            }
+            let publisherSession = try await open(router)
+            defer { try? publisherSession.close() }
+            let publisher = try publisherSession.createPublisher(
+                topic: topic, typeName: "std_msgs/msg/String", typeHash: nil, qos: latched)
+            let map = Self.payload(size: 3_000_000)
+            try publisher.publish(data: map, timestamp: 1, sequenceNumber: 0)
+
+            let subscribe = { (timeout: Duration) async throws -> (ReceivedPayloads, close: () -> Void) in
+                let proxy = try ThrottlingTCPProxy(upstream: router, bytesPerSecond: 1_000_000)
+                let session = try await open(proxy.locator)
+                let received = ReceivedPayloads()
+                let subscriber = try session.createSubscriber(
+                    topic: topic, typeName: "std_msgs/msg/String", typeHash: nil, qos: latched, nodeName: nil,
+                    nodeNamespace: nil, options: TransportSubscriberOptions(historyTimeout: timeout)
+                ) { data, _ in received.append(data) }
+                return (
+                    received,
+                    {
+                        try? subscriber.close()
+                        try? session.close()
+                        proxy.close()
+                    }
+                )
+            }
+            let (short, closeShort) = try await subscribe(.seconds(1))
+            defer { closeShort() }
+            let (long, closeLong) = try await subscribe(.seconds(30))
+            defer { closeLong() }
+
+            await waitUntil("the message never arrived", timeout: 20) { long.count == 1 }
+            XCTAssertTrue(long.items.first == map, "the message arrived corrupted")
+            XCTAssertEqual(short.sizes, [], "the short wait was long enough: the link was not slow")
+
+            // The link is free again: what is published now reaches both.
+            let update = Self.payload(size: 1_000)
+            try publisher.publish(data: update, timestamp: 2, sequenceNumber: 1)
+            await waitUntil("the update never arrived") { short.items == [update] && long.items == [map, update] }
+        }
     #endif
 
     /// `size` bytes of a repeating 0...250 ramp, starting at a size-dependent

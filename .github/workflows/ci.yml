@@ -332,7 +332,7 @@ jobs:
   # `ros2` command line of that installation says, over every RMW a host can run. The other jobs
   # only see the graph of swift-ros2's own endpoints.
   host-graph:
-    name: Graph against real ROS 2 (jazzy, all RMWs)
+    name: Graph and subscriptions against real ROS 2 (jazzy, all RMWs)
     needs: [lint-swift-format]
     runs-on: ubuntu-24.04
     timeout-minutes: 40
@@ -366,8 +366,9 @@ jobs:
           source /opt/ros/jazzy/setup.bash
           export PKG_CONFIG_PATH="/opt/ros/jazzy/lib/x86_64-linux-gnu/pkgconfig:${PKG_CONFIG_PATH:-}"
           bash Scripts/swiftpm-retry.sh swift build --build-tests
-      # XCTest reports a skipped test as a success, so each run also has to have passed the test.
-      - name: Compare the graphs
+      # XCTest reports a skipped test as a success, so each run also has to have passed its tests.
+      # The graph test comes last: it ends the nodes.
+      - name: Compare the graphs and subscribe
         run: |
           source /opt/ros/jazzy/setup.bash
           export PKG_CONFIG_PATH="/opt/ros/jazzy/lib/x86_64-linux-gnu/pkgconfig:${PKG_CONFIG_PATH:-}"
@@ -375,8 +376,11 @@ jobs:
           for rmw in rmw_zenoh_cpp rmw_cyclonedds_cpp rmw_fastrtps_cpp; do
             echo "::group::$rmw"
             timeout -k 10 300 Scripts/host-graph/check.sh "$rmw" \
-              swift test --skip-build --filter HostGraphTests 2>&1 | tee "$RUNNER_TEMP/$rmw.log" || true
+              bash -c 'for c in HostSubscriptionTests HostGraphTests; do swift test --skip-build --filter $c; done' \
+              2>&1 | tee "$RUNNER_TEMP/$rmw.log" || true
             echo "::endgroup::"
+            grep -q "testALargeLatchedMessageArrives' passed" "$RUNNER_TEMP/$rmw.log" \
+              || { echo "::error::A 20 MB latched message did not arrive whole over $rmw"; failed=1; }
             grep -q "testTheGraphIsWhatTheCommandLineSays' passed" "$RUNNER_TEMP/$rmw.log" \
               || { echo "::error::ROS2Context.graph() differs from the ros2 command line over $rmw"; failed=1; }
           done

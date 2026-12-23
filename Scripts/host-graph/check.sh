@@ -1,18 +1,21 @@
 #!/bin/bash
 # Run the ROS 2 nodes of graph-tokens/graph_node.py on this host, write down what the `ros2`
 # command line says of them, and run a command (the tests that compare it with
-# ROS2Context.graph()) beside them.
+# ROS2Context.graph(), or that subscribe to the nodes) beside them.
 #
 # usage: check.sh <rmw> <command...>
 #   check.sh rmw_zenoh_cpp swift test --filter HostGraphTests
+#   check.sh rmw_zenoh_cpp swift test --filter HostSubscriptionTests
 #
 # Run it in a shell where a ROS 2 distribution is set up, with the RMW, ros2cli's node, topic,
 # service and action commands, tf2_msgs, std_srvs, sensor_msgs and nav_msgs installed. The
 # command gets, in its environment:
-#   ROS2_HOST_REPORT     the JSON file report.py wrote
-#   ROS2_HOST_LOCATOR    the locator of rmw_zenohd; empty with rmw_cyclonedds_cpp
-#   ROS2_HOST_DOMAIN_ID  the nodes' domain
-#   ROS2_HOST_NODE_PID   the process of the nodes, for a test that ends it
+#   ROS2_HOST_REPORT         the JSON file report.py wrote
+#   ROS2_HOST_LOCATOR        the locator of rmw_zenohd; empty with a DDS RMW
+#   ROS2_HOST_DISTRO         the nodes' distribution
+#   ROS2_HOST_DOMAIN_ID      the nodes' domain
+#   ROS2_HOST_NODE_PID       the process of the nodes, for a test that ends it
+#   ROS2_HOST_LATCHED_BYTES  the data bytes of the PointCloud2 latched on /gt34/cloud_map
 set -eo pipefail
 
 rmw=${1:?usage: check.sh <rmw> <command...>}
@@ -30,7 +33,8 @@ cleanup() {
 trap cleanup EXIT
 
 export RMW_IMPLEMENTATION=$rmw ROS_DOMAIN_ID=${ROS2_HOST_DOMAIN_ID:-79}
-export ROS2_HOST_DOMAIN_ID=$ROS_DOMAIN_ID ROS2_HOST_LOCATOR= ROS2_HOST_REPORT=$work/report.json
+export ROS2_HOST_DOMAIN_ID=$ROS_DOMAIN_ID ROS2_HOST_LOCATOR='' ROS2_HOST_REPORT=$work/report.json
+export ROS2_HOST_DISTRO=$ROS_DISTRO ROS2_HOST_LATCHED_BYTES=${ROS2_HOST_LATCHED_BYTES:-20000000}
 if [ "$rmw" = rmw_zenoh_cpp ]; then
   router=$(ros2 pkg prefix rmw_zenoh_cpp)/lib/rmw_zenoh_cpp/rmw_zenohd
   ZENOH_CONFIG_OVERRIDE="listen/endpoints=[\"tcp/127.0.0.1:$port\"]" "$router" > "$work/router" 2>&1 &
@@ -43,13 +47,18 @@ if [ "$rmw" = rmw_zenoh_cpp ]; then
   done
 fi
 
-python3 "$here/../graph-tokens/graph_node.py" > "$work/node" 2>&1 &
+python3 "$here/../graph-tokens/graph_node.py" --latched-bytes "$ROS2_HOST_LATCHED_BYTES" > "$work/node" 2>&1 &
 export ROS2_HOST_NODE_PID=$!
 pids+=("$ROS2_HOST_NODE_PID")
 
 # A daemon of an earlier run would answer with what it still remembers.
 ros2 daemon stop > /dev/null
-ros2 daemon start > /dev/null
+# While the port of a daemon that just ended is not free, `start` says that one is running already.
+for _ in $(seq 70); do
+  ros2 daemon start > /dev/null
+  [[ $(ros2 daemon status) == *"is running"* ]] && break
+  sleep 1
+done
 python3 "$here/report.py" /gt34/graph_node /helper > "$ROS2_HOST_REPORT" || {
   echo "::error::no report of the ROS 2 nodes over $rmw"
   tail -n 50 "$work"/node "$work"/router 2> /dev/null || true
