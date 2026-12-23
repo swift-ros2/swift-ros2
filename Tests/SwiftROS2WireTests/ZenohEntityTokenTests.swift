@@ -7,7 +7,7 @@ import XCTest
 @testable import SwiftROS2Wire
 
 final class ZenohEntityTokenTests: XCTestCase {
-    private let hash = "RIHS01_" + String(repeating: "ab", count: 32)
+    private let messageHash = "RIHS01_" + String(repeating: "ab", count: 32)
 
     /// Whatever ``ZenohWireCodec/makeEntityLivelinessToken`` writes reads back, for every
     /// kind of endpoint on every distribution, with and without a hash.
@@ -15,7 +15,7 @@ final class ZenohEntityTokenTests: XCTestCase {
         for distro in ROS2Distro.allCases {
             let codec = ZenohWireCodec(distro: distro)
             for kind in ZenohEntityToken.Kind.allCases where kind != .node {
-                for hash in [nil, hash] {
+                for hash in [nil, messageHash] {
                     let token = codec.makeEntityLivelinessToken(
                         entityKind: kind.rawValue, domainId: 42, sessionId: "0123abcd", nodeId: "3", entityId: "17",
                         nodeNamespace: "/gt", nodeName: "node", name: "/gt/reset",
@@ -51,13 +51,13 @@ final class ZenohEntityTokenTests: XCTestCase {
             "@ros2_lv/0/z/1/1/NN/%/%",
             "@ros2_lv/0/z/1/1/NN/%/%/",
             "@ros2_xx/0/z/1/1/NN/%/%/n",
-            "@ros2_lv/0/z/1/2/AS/%/%/n/%t/tf2_msgs::action::dds_::LookupTransform_/\(hash)/::,10:,:,:,,",
+            "@ros2_lv/0/z/1/2/AS/%/%/n/%t/tf2_msgs::action::dds_::LookupTransform_/\(messageHash)/::,10:,:,:,,",
             "@ros2_lv/0/z/1/2/MS/%/%/n",
-            "@ros2_lv/0/z/1/2/MS/%/%/n/%t/std_msgs::msg::dds_::String_/\(hash)",
+            "@ros2_lv/0/z/1/2/MS/%/%/n/%t/std_msgs::msg::dds_::String_/\(messageHash)",
             "@ros2_lv/0/z/1/2/SS/%/%/n/%s/std_srvs::srv::dds_::Trigger_",
-            "@ros2_lv/0/z/1/2/SS/%/%/n/%/std_srvs::srv::dds_::Trigger_/\(hash)/::,10:,:,:,,",
-            "@ros2_lv/0/z/1/2/SC/%/%/n/%s//\(hash)/::,10:,:,:,,",
-            "@ros2_lv/0/z/1/2/SC/%/%/n/%s/std_srvs::srv::dds_::Trigger_/\(hash)/garbage",
+            "@ros2_lv/0/z/1/2/SS/%/%/n/%/std_srvs::srv::dds_::Trigger_/\(messageHash)/::,10:,:,:,,",
+            "@ros2_lv/0/z/1/2/SC/%/%/n/%s//\(messageHash)/::,10:,:,:,,",
+            "@ros2_lv/0/z/1/2/SC/%/%/n/%s/std_srvs::srv::dds_::Trigger_/\(messageHash)/garbage",
         ]
         for token in rejected {
             XCTAssertNil(ZenohWireCodec.parseEntityToken(token), token)
