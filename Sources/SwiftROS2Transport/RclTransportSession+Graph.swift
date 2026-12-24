@@ -21,18 +21,20 @@ extension RclTransportSession: TopicGraphSession {
     ///   ``TransportError/sessionUnhealthy(_:)`` when the graph node cannot be created or
     ///   rcl cannot read the graph; ``TransportError/unsupportedFeature(_:)`` when the
     ///   client has no graph support.
-    package func publisherEndpoints() async throws -> [GraphPublisherEndpoint] {
+    package func publisherEndpoints() async throws -> [GraphTopicEndpoint] {
         try await readGraph { client, node in
-            try client.graphPublishers(node: node).map(GraphPublisherEndpoint.init(rclRecord:))
+            try client.graphPublishers(node: node).map(GraphTopicEndpoint.init(rclPublisher:))
         }
     }
 
-    /// Every publisher and service server in rmw's graph cache, read one after the other
-    /// in one turn of the graph queue. Otherwise as ``publisherEndpoints()``.
+    /// Every publisher, subscription and service server in rmw's graph cache, read one after
+    /// the other in one turn of the graph queue. Otherwise as ``publisherEndpoints()``.
     package func graphSnapshot() async throws -> GraphSnapshot {
         try await readGraph { client, node in
             GraphSnapshot(
-                publishers: try client.graphPublishers(node: node).map(GraphPublisherEndpoint.init(rclRecord:)),
+                publishers: try client.graphPublishers(node: node).map(GraphTopicEndpoint.init(rclPublisher:)),
+                subscriptions: try client.graphSubscriptions(node: node)
+                    .map(GraphTopicEndpoint.init(rclSubscription:)),
                 serviceServers: try client.graphServiceServers(node: node))
         }
     }
@@ -78,17 +80,25 @@ extension RclTransportSession: TopicGraphSession {
     }
 }
 
-extension GraphPublisherEndpoint {
+extension GraphTopicEndpoint {
     /// Maps rmw's QoS policy values: only RELIABLE reads as reliable and only
     /// TRANSIENT_LOCAL as transient-local; system default, unknown, best available and
     /// anything else read as best effort and volatile.
-    init(rclRecord record: RclGraphPublisherRecord) {
+    init(rclPublisher record: RclGraphEndpointRecord) {
+        self.init(rclRecord: record, isReliable: record.reliability == RclGraphEndpointRecord.rmwReliabilityReliable)
+    }
+
+    /// As ``init(rclPublisher:)``, but only BEST_EFFORT reads as best effort.
+    init(rclSubscription record: RclGraphEndpointRecord) {
+        self.init(rclRecord: record, isReliable: record.reliability != RclGraphEndpointRecord.rmwReliabilityBestEffort)
+    }
+
+    private init(rclRecord record: RclGraphEndpointRecord, isReliable: Bool) {
         self.init(
             topicName: record.topicName,
             typeName: record.typeName,
-            reliability: record.reliability == RclGraphPublisherRecord.rmwReliabilityReliable
-                ? .reliable : .bestEffort,
-            durability: record.durability == RclGraphPublisherRecord.rmwDurabilityTransientLocal
+            reliability: isReliable ? .reliable : .bestEffort,
+            durability: record.durability == RclGraphEndpointRecord.rmwDurabilityTransientLocal
                 ? .transientLocal : .volatile,
             nodeName: record.nodeName,
             nodeNamespace: record.nodeNamespace)

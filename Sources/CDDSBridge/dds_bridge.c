@@ -78,8 +78,8 @@ struct bridge_dds_session_s {
     // belongs to the record of generation `domain_generation`.
     bool counted;
     uint64_t domain_generation;
-    // Builtin DCPSPublication / DCPSParticipant readers, created by the first
-    // dds_bridge_enumerate_publications() call; children of `participant`,
+    // Builtin DCPSPublication / DCPSSubscription / DCPSParticipant readers, created by the first
+    // dds_bridge_enumerate_endpoints() call; children of `participant`,
     // so they are deleted with it.
     struct bridge_builtin_reader {
         dds_entity_t reader;
@@ -87,7 +87,7 @@ struct bridge_dds_session_s {
         // CycloneDDS before 11 caches one loan per reader and, when lending it,
         // fills as many buffer slots as the largest read so far asked for.
         size_t batch;
-    } publications, participants;
+    } publications, subscriptions, participants;
 };
 
 // =============================================================================
@@ -1205,7 +1205,7 @@ int32_t dds_bridge_reader_get_guid(const bridge_dds_reader_t* reader, uint8_t* g
 }
 
 // =============================================================================
-// MARK: - Discovered Publications (topic graph)
+// MARK: - Discovered Endpoints (graph)
 // =============================================================================
 
 // Samples are read in batches of this size; a batch that comes back full is
@@ -1335,10 +1335,14 @@ static int32_t read_alive(builtin_reader_t* slot, builtin_sample_visitor_t visit
 }
 
 typedef struct {
-    dds_bridge_publication_callback_t publication_cb;
-    dds_bridge_participant_callback_t participant_cb;
+    dds_bridge_endpoint_callback_t callback;
     void* context;
-} enumerate_args_t;
+} endpoint_args_t;
+
+typedef struct {
+    dds_bridge_participant_callback_t callback;
+    void* context;
+} participant_args_t;
 
 static bridge_discovered_reliability_t discovered_reliability(const dds_qos_t* qos) {
     dds_reliability_kind_t kind;
@@ -1364,13 +1368,13 @@ static bridge_discovered_durability_t discovered_durability(const dds_qos_t* qos
     return BRIDGE_DISCOVERED_DURABILITY_UNKNOWN;
 }
 
-static void visit_publication(const void* sample, void* arg) {
+static void visit_endpoint(const void* sample, void* arg) {
     const dds_builtintopic_endpoint_t* endpoint = sample;
-    const enumerate_args_t* args = arg;
+    const endpoint_args_t* args = arg;
     if (!endpoint->topic_name || !endpoint->type_name) {
         return;
     }
-    bridge_publication_info_t info = {
+    bridge_endpoint_info_t info = {
         .endpoint_guid = endpoint->key.v,
         .participant_guid = endpoint->participant_key.v,
         .topic_name = endpoint->topic_name,
@@ -1378,52 +1382,58 @@ static void visit_publication(const void* sample, void* arg) {
         .reliability = discovered_reliability(endpoint->qos),
         .durability = discovered_durability(endpoint->qos),
     };
-    args->publication_cb(&info, args->context);
+    args->callback(&info, args->context);
 }
 
 static void visit_participant(const void* sample, void* arg) {
     const dds_builtintopic_participant_t* participant = sample;
-    const enumerate_args_t* args = arg;
-    args->participant_cb(participant->key.v, args->context);
+    const participant_args_t* args = arg;
+    args->callback(participant->key.v, args->context);
 }
 
-int32_t dds_bridge_enumerate_publications(
+/// Creates `slot`'s reader on the first call, drops the instances that ended and passes the
+/// alive ones to `visit`. Returns 0, or a negative code with the error set.
+static int32_t enumerate_builtin(
+    bridge_dds_session_t* session, dds_entity_t topic, builtin_reader_t* slot, const char* what,
+    builtin_sample_visitor_t visit, void* arg) {
+    if (ensure_builtin_reader(session, topic, slot, what) != 0) {
+        return -3;
+    }
+    return take_not_alive(slot) == 0 && read_alive(slot, visit, arg) == 0 ? 0 : -4;
+}
+
+int32_t dds_bridge_enumerate_endpoints(
     bridge_dds_session_t* session,
-    dds_bridge_publication_callback_t publication_cb,
+    dds_bridge_endpoint_callback_t publication_cb,
+    dds_bridge_endpoint_callback_t subscription_cb,
     dds_bridge_participant_callback_t participant_cb,
     void* context
 ) {
     if (!session || !publication_cb) {
-        set_error("Invalid parameters for dds_bridge_enumerate_publications");
+        set_error("Invalid parameters for dds_bridge_enumerate_endpoints");
         return -1;
     }
     if (!session->is_connected || session->participant <= 0) {
         set_error("Session is not connected");
         return -2;
     }
-    if (ensure_builtin_reader(
-            session, DDS_BUILTIN_TOPIC_DCPSPUBLICATION, &session->publications, "DCPSPublication") != 0) {
-        return -3;
+    endpoint_args_t publications = {.callback = publication_cb, .context = context};
+    int32_t result = enumerate_builtin(
+        session, DDS_BUILTIN_TOPIC_DCPSPUBLICATION, &session->publications, "DCPSPublication",
+        visit_endpoint, &publications);
+    if (result == 0 && subscription_cb) {
+        endpoint_args_t subscriptions = {.callback = subscription_cb, .context = context};
+        result = enumerate_builtin(
+            session, DDS_BUILTIN_TOPIC_DCPSSUBSCRIPTION, &session->subscriptions, "DCPSSubscription",
+            visit_endpoint, &subscriptions);
     }
-    if (participant_cb
-        && ensure_builtin_reader(
-               session, DDS_BUILTIN_TOPIC_DCPSPARTICIPANT, &session->participants, "DCPSParticipant") != 0) {
-        return -3;
+    // Participants last: an endpoint's participant is discovered before the endpoint, so
+    // every participant of a listed endpoint is listed too.
+    if (result == 0 && participant_cb) {
+        participant_args_t participants = {.callback = participant_cb, .context = context};
+        result = enumerate_builtin(
+            session, DDS_BUILTIN_TOPIC_DCPSPARTICIPANT, &session->participants, "DCPSParticipant",
+            visit_participant, &participants);
     }
-
-    enumerate_args_t args = {
-        .publication_cb = publication_cb, .participant_cb = participant_cb, .context = context};
-
-    if (take_not_alive(&session->publications) != 0
-        || read_alive(&session->publications, visit_publication, &args) != 0) {
-        return -4;
-    }
-    // Participants after writers: a writer's participant is discovered before
-    // the writer, so every participant of a listed writer is listed too.
-    if (participant_cb
-        && (take_not_alive(&session->participants) != 0
-            || read_alive(&session->participants, visit_participant, &args) != 0)) {
-        return -4;
-    }
-    return 0;
+    return result;
 }

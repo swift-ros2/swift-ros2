@@ -67,6 +67,7 @@ identical on both backends.
 
 - <doc:TopicGraph>
 - ``ROS2Graph``
+- ``SubscribedTopicInfo``
 - ``ServiceInfo``
 - ``TopicInfo``
 - ``EndpointQoS``

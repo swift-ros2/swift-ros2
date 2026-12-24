@@ -18,12 +18,14 @@ import XCTest
     final class HostGraphTests: XCTestCase {
         /// The JSON of `Scripts/host-graph/report.py`.
         private struct Report: Decodable {
-            struct Publisher: Decodable {
+            struct Endpoint: Decodable {
                 let topic: String
                 let type: String
                 let node: String
                 let reliable: Bool
                 let transientLocal: Bool
+
+                var line: String { "\(topic) \(type) \(node) reliable:\(reliable) transientLocal:\(transientLocal)" }
             }
             struct Server: Decodable {
                 let name: String
@@ -38,9 +40,11 @@ import XCTest
                 let name: String
                 let type: String
                 let servers: [String]
+                let clients: [String]
             }
             let nodes: [String]
-            let topics: [Publisher]
+            let topics: [Endpoint]
+            let subscribedTopics: [Endpoint]
             let services: [Server]
             let listedServices: [Listed]
             let actions: [Action]
@@ -59,20 +63,24 @@ import XCTest
                 locator.isEmpty ? .ddsMulticast(domainId: domainId) : .zenoh(locator: locator, domainId: domainId)
             let context = try await ROS2Context(transport: transport, distro: .jazzy)
 
-            let topics = report.topics.map {
-                "\($0.topic) \($0.type) \($0.node) reliable:\($0.reliable) transientLocal:\($0.transientLocal)"
-            }.sorted()
+            let topics = report.topics.map(\.line).sorted()
+            let subscribedTopics = report.subscribedTopics.map(\.line).sorted()
             let servers = report.services.map { "\($0.name) \($0.type) \($0.node)" }.sorted()
             XCTAssertGreaterThan(servers.count, 0)
+            // Nothing publishes it: only its subscription puts it in the graph.
+            XCTAssertFalse(report.topics.contains { $0.topic == "/initialpose" })
+            XCTAssertEqual(report.subscribedTopics.filter { $0.topic == "/initialpose" }.count, 1)
 
-            // Discovery takes a moment on DDS: poll until both lists agree, then say what differs.
-            var graph = ROS2Graph(topics: [], services: [])
+            // Discovery takes a moment on DDS: poll until all lists agree, then say what differs.
+            var graph = ROS2Graph(topics: [], subscribedTopics: [], services: [])
             await eventually(timeout: 15, interval: .milliseconds(200)) {
                 graph = (try? await context.graph()) ?? graph
                 return Self.topics(of: graph, ownedBy: report.nodes) == topics
+                    && Self.subscribedTopics(of: graph, ownedBy: report.nodes) == subscribedTopics
                     && Self.servers(of: graph, ownedBy: report.nodes) == servers
             }
             XCTAssertEqual(Self.topics(of: graph, ownedBy: report.nodes), topics)
+            XCTAssertEqual(Self.subscribedTopics(of: graph, ownedBy: report.nodes), subscribedTopics)
             XCTAssertEqual(Self.servers(of: graph, ownedBy: report.nodes), servers)
 
             // `ros2 service list` has two names more: the ones only a client asks for.
@@ -85,21 +93,20 @@ import XCTest
                     "/gt34/other_lookup/_action/cancel_goal",
                 ])
 
-            // rcl_action reads the servers of an action from the publishers of its feedback, so the
-            // graph already tells them: `ros2 action info` names the same nodes.
-            let suffix = "/_action/feedback"
-            let typeSuffix = "_FeedbackMessage"
-            let actionServers = graph.topics.filter { $0.name.hasSuffix(suffix) && $0.typeName.hasSuffix(typeSuffix) }
-                .flatMap { topic in
-                    topic.publishers.map {
-                        "\(topic.name.dropLast(suffix.count)) \(topic.typeName.dropLast(typeSuffix.count)) "
-                            + Self.fullName($0.nodeNamespace, $0.nodeName)
-                    }
-                }
-            let reported = report.actions.flatMap { action in
-                action.servers.map { "\(action.name) \(action.type) \($0)" }
+            // rcl_action reads the servers of an action from the publishers of its feedback and the
+            // clients from the subscriptions to it, so the graph already tells both: `ros2 action
+            // info` names the same nodes.
+            func reported(_ role: KeyPath<Report.Action, [String]>) -> [String] {
+                report.actions.flatMap { action in
+                    action[keyPath: role].map { "\(action.name) \(action.type) \($0)" }
+                }.sorted()
             }
-            XCTAssertEqual(actionServers.sorted(), reported.sorted())
+            XCTAssertEqual(
+                Self.actionNodes(graph.topics.map { ($0.name, $0.typeName, $0.publishers) }), reported(\.servers))
+            XCTAssertEqual(
+                Self.actionNodes(graph.subscribedTopics.map { ($0.name, $0.typeName, $0.subscribers) }),
+                reported(\.clients))
+            XCTAssertFalse(reported(\.clients).isEmpty)
 
             // The nodes end, and what they had leaves the graph.
             let node = try XCTUnwrap(environment["ROS2_HOST_NODE_PID"].flatMap(Int32.init))
@@ -107,6 +114,7 @@ import XCTest
             await waitUntil("the ended nodes' endpoints leave the graph", interval: .milliseconds(200)) {
                 graph = (try? await context.graph()) ?? graph
                 return Self.topics(of: graph, ownedBy: report.nodes).isEmpty
+                    && Self.subscribedTopics(of: graph, ownedBy: report.nodes).isEmpty
                     && Self.servers(of: graph, ownedBy: report.nodes).isEmpty
             }
             await context.shutdown()
@@ -118,12 +126,34 @@ import XCTest
 
         /// The command line's own nodes are in the graph too while it runs.
         private static func topics(of graph: ROS2Graph, ownedBy nodes: [String]) -> [String] {
-            graph.topics.flatMap { topic in
-                topic.publishers.map { (fullName($0.nodeNamespace, $0.nodeName), $0) }.filter { nodes.contains($0.0) }
-                    .map { node, publisher in
-                        "\(topic.name) \(topic.typeName) \(node) reliable:\(publisher.reliability == .reliable) "
-                            + "transientLocal:\(publisher.durability == .transientLocal)"
-                    }
+            graph.topics.flatMap { lines($0.name, $0.typeName, $0.publishers, ownedBy: nodes) }.sorted()
+        }
+
+        /// One line per subscription of `nodes`.
+        private static func subscribedTopics(of graph: ROS2Graph, ownedBy nodes: [String]) -> [String] {
+            graph.subscribedTopics.flatMap { lines($0.name, $0.typeName, $0.subscribers, ownedBy: nodes) }.sorted()
+        }
+
+        private static func lines(
+            _ topic: String, _ type: String, _ endpoints: [EndpointQoS], ownedBy nodes: [String]
+        ) -> [String] {
+            endpoints.map {
+                Report.Endpoint(
+                    topic: topic, type: type, node: fullName($0.nodeNamespace, $0.nodeName),
+                    reliable: $0.reliability == .reliable, transientLocal: $0.durability == .transientLocal)
+            }.filter { nodes.contains($0.node) }.map(\.line)
+        }
+
+        /// "action type node" for every node with an endpoint on an action's feedback.
+        private static func actionNodes(_ topics: [(name: String, type: String, endpoints: [EndpointQoS])]) -> [String]
+        {
+            let suffix = "/_action/feedback"
+            let typeSuffix = "_FeedbackMessage"
+            return topics.filter { $0.name.hasSuffix(suffix) && $0.type.hasSuffix(typeSuffix) }.flatMap { topic in
+                topic.endpoints.map {
+                    "\(topic.name.dropLast(suffix.count)) \(topic.type.dropLast(typeSuffix.count)) "
+                        + fullName($0.nodeNamespace, $0.nodeName)
+                }
             }.sorted()
         }
 

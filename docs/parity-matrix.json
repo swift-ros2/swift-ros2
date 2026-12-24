@@ -334,7 +334,7 @@
     },
     {
       "apiSymbol" : "ROS2Context.topicGraph()",
-      "evidence" : "rcl_graph.c crcl_graph_snapshot (rcl_get_topic_names_and_types, then rcl_get_publishers_info_by_topic per name, inside the signal mask scope); RclClient.graphPublishers; RclTransportSession+Graph.swift reads it through the internal _swift_ros2_graph node (created on the first call, destroyed in close() before the context) on a serial graph queue under one lock, and maps RELIABLE / TRANSIENT_LOCAL, every other rmw value reading as best effort / volatile. Endpoints without ros_discovery_info (route-b raw writers, non-ROS writers) carry rmw's unknown node strings. pure-Swift: wire Zenoh lists publishers from the MP liveliness tokens, wire DDS from DCPSPublication and ros_discovery_info.",
+      "evidence" : "rcl_graph.c crcl_graph_publishers (rcl_get_topic_names_and_types, then rcl_get_publishers_info_by_topic per name, inside the signal mask scope); RclClient.graphPublishers; RclTransportSession+Graph.swift reads it through the internal _swift_ros2_graph node (created on the first call, destroyed in close() before the context) on a serial graph queue under one lock, and maps RELIABLE / TRANSIENT_LOCAL, every other rmw value reading as best effort / volatile. Endpoints without ros_discovery_info (route-b raw writers, non-ROS writers) carry rmw's unknown node strings. pure-Swift: wire Zenoh lists publishers from the MP liveliness tokens, wire DDS from DCPSPublication and ros_discovery_info.",
       "id" : "graph.topics",
       "platforms" : [
         "iOS",
@@ -350,6 +350,40 @@
       "verification" : {
         "correctness" : {
           "value" : "crcl-graph-loopback (ci-rcl: Catalyst under ASan on cyclonedds, and the zenoh variant via zenohd): names, ROS types, QoS, node attribution, the hidden _action/feedback and _action/status topics, and removal after the publishing context shuts down; RclTopicGraphLiveTests in-process on rmw_cyclonedds_cpp; RclTopicGraphTests (mock) for the QoS mapping, the graph node lifetime and the serial queue; pure-Swift: ZenohTopicGraphTests and ZenohPublisherTokenGoldenTests (MP tokens captured from rmw_zenoh_cpp on Humble, Jazzy and Lyrical), ZenohTopicGraphIntegrationTests and ZenohGraphStallIntegrationTests against zenohd, DDSTopicGraphTests (mock) and DDSTopicGraphIntegrationTests in-process",
+          "verdict" : "pass"
+        },
+        "latency" : {
+          "value" : "n/a — not a data path",
+          "verdict" : "na"
+        },
+        "resource" : {
+          "value" : "n/a — not a Conduit on-device publish path",
+          "verdict" : "na"
+        },
+        "soak" : {
+          "value" : "n/a — not a streaming publish data path (or covered by corpus / publish-side soak)",
+          "verdict" : "na"
+        }
+      }
+    },
+    {
+      "apiSymbol" : "ROS2Context.graph()",
+      "evidence" : "rcl_graph.c crcl_graph_subscriptions (rcl_get_topic_names_and_types, then rcl_get_subscriptions_info_by_topic per name, inside the signal mask scope, the code of graph.topics with the other rcl call); RclClient.graphSubscriptions; RclTransportSession+Graph.swift reads it with the publishers and the servers in one critical section and maps BEST_EFFORT / TRANSIENT_LOCAL, every other rmw value reading as reliable / volatile. Route-b raw readers have no ros_discovery_info and carry rmw's unknown node strings. pure-Swift: wire Zenoh lists subscriptions from the MS liveliness tokens, wire DDS from the rt/ readers of DCPSSubscription and ros_discovery_info.",
+      "id" : "graph.subscriptions",
+      "platforms" : [
+        "iOS",
+        "Catalyst",
+        "macOS",
+        "visionOS",
+        "Linux"
+      ],
+      "pureSwift" : "supported",
+      "rcl" : "supported",
+      "severity" : "minor",
+      "typeApplicability" : "n-a",
+      "verification" : {
+        "correctness" : {
+          "value" : "HostGraphTests through Scripts/host-graph/check.sh: the subscriptions of rclpy nodes, among them one to a topic nothing publishes and those of an action client, are what `ros2 topic info -v` and `ros2 action info` say (ci-rcl: Linux RCL on rmw_cyclonedds_cpp; ci: the wire transports against rmw_zenoh_cpp, rmw_cyclonedds_cpp and rmw_fastrtps_cpp); crcl-graph-loopback (ci-rcl: Catalyst under ASan on cyclonedds, and the zenoh variant via zenohd): QoS, node attribution and removal after the subscribing context shuts down; RclTopicGraphLiveTests in-process on rmw_cyclonedds_cpp; RclTopicGraphTests (mock); pure-Swift: ZenohTopicGraphTests, ZenohEntityTokenGoldenTests, DDSTopicGraphTests (mock), DDSClientDiscoveryTests (CycloneDDS), and ZenohTopicGraphIntegrationTests and DDSTopicGraphIntegrationTests",
           "verdict" : "pass"
         },
         "latency" : {

@@ -5,7 +5,7 @@ import XCTest
 @testable import SwiftROS2DDS
 
 /// `DDSClient.discoverySnapshot()` against the real CycloneDDS: the builtin
-/// `DCPSPublication` and `DCPSParticipant` readers behind the topic graph.
+/// `DCPSPublication`, `DCPSSubscription` and `DCPSParticipant` readers behind the graph.
 ///
 /// Domain 80 is used only by the DDSClient tests (these and DDSClientSmokeTests); it is
 /// at or below 101, so its fixed UDP ports stay out of the range Windows reserves.
@@ -43,12 +43,12 @@ final class DDSClientDiscoveryTests: XCTestCase {
         let byGUID = Dictionary(snapshot.publications.map { ($0.endpointGUID, $0) }) { first, _ in first }
         XCTAssertEqual(
             byGUID[latchedGUID],
-            DDSDiscoveredPublication(
+            DDSDiscoveredEndpoint(
                 endpointGUID: latchedGUID, participantGUID: participant, topicName: latchedTopic,
                 typeName: Self.type, reliability: .reliable, durability: .transientLocal))
         XCTAssertEqual(
             byGUID[bestEffortGUID],
-            DDSDiscoveredPublication(
+            DDSDiscoveredEndpoint(
                 endpointGUID: bestEffortGUID, participantGUID: participant, topicName: bestEffortTopic,
                 typeName: Self.type, reliability: .bestEffort, durability: .volatile))
         XCTAssertTrue(snapshot.participantGUIDs.contains(participant))
@@ -59,6 +59,47 @@ final class DDSClientDiscoveryTests: XCTestCase {
         XCTAssertFalse(after.publications.contains { $0.endpointGUID == bestEffortGUID })
         XCTAssertTrue(after.publications.contains { $0.endpointGUID == latchedGUID })
         client.destroyWriter(latched)
+    }
+
+    func testSnapshotListsLocalReadersWithGUIDsAndQoS() throws {
+        let client = DDSClient()
+        try client.createSession(domainId: Self.domainId, discoveryConfig: DDSBridgeDiscoveryConfig(mode: .multicast))
+        defer { try? client.destroySession() }
+        let participant = try XCTUnwrap(client.participantGUID())
+
+        func reader(_ topic: String, _ qos: DDSBridgeQoSConfig) throws -> any DDSReaderHandle {
+            try client.createRawReader(
+                topicName: topic, typeName: Self.type, qos: qos, userData: nil, handler: { _, _ in })
+        }
+        let latchedTopic = "rt/swift_ros2_snapshot_test/latched_reader"
+        let bestEffortTopic = "rt/swift_ros2_snapshot_test/best_effort_reader"
+        let latched = try reader(
+            latchedTopic, DDSBridgeQoSConfig(reliability: .reliable, durability: .transientLocal, historyDepth: 1))
+        let bestEffort = try reader(bestEffortTopic, DDSBridgeQoSConfig())
+        let latchedGUID = try XCTUnwrap(client.readerGUID(latched))
+        let bestEffortGUID = try XCTUnwrap(client.readerGUID(bestEffort))
+
+        let snapshot = try client.discoverySnapshot()
+        let byGUID = Dictionary(snapshot.subscriptions.map { ($0.endpointGUID, $0) }) { first, _ in first }
+        XCTAssertEqual(
+            byGUID[latchedGUID],
+            DDSDiscoveredEndpoint(
+                endpointGUID: latchedGUID, participantGUID: participant, topicName: latchedTopic,
+                typeName: Self.type, reliability: .reliable, durability: .transientLocal))
+        XCTAssertEqual(
+            byGUID[bestEffortGUID],
+            DDSDiscoveredEndpoint(
+                endpointGUID: bestEffortGUID, participantGUID: participant, topicName: bestEffortTopic,
+                typeName: Self.type, reliability: .bestEffort, durability: .volatile))
+        // A reader is in one list only.
+        XCTAssertFalse(snapshot.publications.contains { [latchedGUID, bestEffortGUID].contains($0.endpointGUID) })
+
+        // A destroyed reader leaves the next snapshot.
+        client.destroyReader(bestEffort)
+        let after = try client.discoverySnapshot().subscriptions.map(\.endpointGUID)
+        XCTAssertFalse(after.contains(bestEffortGUID))
+        XCTAssertTrue(after.contains(latchedGUID))
+        client.destroyReader(latched)
     }
 
     /// More writers than the first read batch holds: the read grows its buffers and
@@ -127,21 +168,31 @@ final class DDSClientDiscoveryTests: XCTestCase {
             topicName: "rt/swift_ros2_snapshot_test/other", typeName: Self.type, qos: DDSBridgeQoSConfig(),
             userData: nil)
         let writerGUID = try XCTUnwrap(other.writerGUID(writer))
+        let reader = try other.createRawReader(
+            topicName: "rt/swift_ros2_snapshot_test/other_reader", typeName: Self.type, qos: DDSBridgeQoSConfig(),
+            userData: nil, handler: { _, _ in })
+        let readerGUID = try XCTUnwrap(other.readerGUID(reader))
 
-        await waitUntil("the observer lists the other participant's writer", interval: .milliseconds(50)) {
-            ((try? observer.discoverySnapshot())?.publications ?? []).contains {
+        await waitUntil("the observer lists the other participant's endpoints", interval: .milliseconds(50)) {
+            guard let snapshot = try? observer.discoverySnapshot() else { return false }
+            return snapshot.publications.contains {
                 $0.endpointGUID == writerGUID && $0.participantGUID == otherParticipant
             }
+                && snapshot.subscriptions.contains {
+                    $0.endpointGUID == readerGUID && $0.participantGUID == otherParticipant
+                }
         }
         XCTAssertTrue(try observer.discoverySnapshot().participantGUIDs.contains(otherParticipant))
 
         // Deleting the participant disposes its endpoints and itself.
         other.destroyWriter(writer)
+        other.destroyReader(reader)
         try other.destroySession()
         await waitUntil("the other participant leaves the snapshot", interval: .milliseconds(50)) {
             guard let snapshot = try? observer.discoverySnapshot() else { return false }
             return !snapshot.participantGUIDs.contains(otherParticipant)
                 && !snapshot.publications.contains { $0.endpointGUID == writerGUID }
+                && !snapshot.subscriptions.contains { $0.endpointGUID == readerGUID }
         }
     }
 }

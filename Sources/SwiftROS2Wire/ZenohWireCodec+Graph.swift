@@ -29,7 +29,8 @@ package struct ZenohEntityToken: Sendable, Equatable {
         /// The type hash (`RIHS01_…`), or `nil` when the token carries none: Humble's
         /// placeholder, or the hashless form of Jazzy and later.
         package let typeHash: String?
-        /// `.reliable` only for an empty or `1` reliability field.
+        /// `.reliable` only for an empty or `1` reliability field; of a subscription,
+        /// `.bestEffort` only for a `2`.
         package let reliability: QoSPolicy.Reliability
         /// `.transientLocal` only for a `1` durability field.
         package let durability: QoSPolicy.Durability
@@ -65,9 +66,14 @@ package struct ZenohEntityToken: Sendable, Equatable {
     }
 
     /// The publisher this token announces, or `nil` when it is of another kind.
-    package var publisher: ZenohPublisherTokenInfo? {
-        guard kind == .publisher, let endpoint else { return nil }
-        return ZenohPublisherTokenInfo(
+    package var publisher: ZenohTopicTokenInfo? { topicEndpoint(of: .publisher) }
+
+    /// The subscription this token announces, or `nil` when it is of another kind.
+    package var subscription: ZenohTopicTokenInfo? { topicEndpoint(of: .subscription) }
+
+    private func topicEndpoint(of kind: Kind) -> ZenohTopicTokenInfo? {
+        guard self.kind == kind, let endpoint else { return nil }
+        return ZenohTopicTokenInfo(
             topicName: endpoint.name,
             typeName: endpoint.typeName,
             reliability: endpoint.reliability,
@@ -78,18 +84,18 @@ package struct ZenohEntityToken: Sendable, Equatable {
     }
 }
 
-/// One publisher announced by an `MP` liveliness token, as ``ZenohWireCodec/parsePublisherToken(_:)``
-/// reads it.
-package struct ZenohPublisherTokenInfo: Sendable, Equatable {
+/// One publisher or subscription announced by an `MP` or `MS` liveliness token, as
+/// ``ZenohWireCodec/parseEntityToken(_:)`` reads it.
+package struct ZenohTopicTokenInfo: Sendable, Equatable {
     /// The absolute topic name, for example `/kachaka/mapping/map`.
     package let topicName: String
     /// The ROS type name, for example `nav_msgs/msg/OccupancyGrid`.
     package let typeName: String
-    /// `.reliable` only for an empty or `1` reliability field.
+    /// As ``ZenohEntityToken/Endpoint/reliability``.
     package let reliability: QoSPolicy.Reliability
     /// `.transientLocal` only for a `1` durability field.
     package let durability: QoSPolicy.Durability
-    /// The name of the node that owns the publisher.
+    /// The name of the node that owns the endpoint.
     package let nodeName: String
     /// The absolute namespace of that node, `/` for the root namespace.
     package let nodeNamespace: String
@@ -145,7 +151,9 @@ extension ZenohWireCodec {
     /// where a field equal to rmw_zenoh's default is empty. An empty or `1`
     /// reliability is reliable and anything else best effort; a `1` durability is
     /// transient-local and anything else volatile, so a value this parser does not
-    /// know never reports more than a publisher offers.
+    /// know never reports more than a publisher offers. A subscription's reliability is
+    /// read the other way, reliable unless it is `2`: a value this parser does not know
+    /// never reports less than the subscription asks for.
     ///
     /// Returns `nil` for a token of a kind this parser does not know, without a node
     /// name, and, except for a node, with fewer than 12 components, without a name or
@@ -157,7 +165,7 @@ extension ZenohWireCodec {
         else { return nil }
         var endpoint: ZenohEntityToken.Endpoint?
         if kind != .node {
-            guard let parsed = parseTokenEndpoint(parts) else { return nil }
+            guard let parsed = parseTokenEndpoint(parts, kind: kind) else { return nil }
             endpoint = parsed
         }
         return ZenohEntityToken(
@@ -166,16 +174,18 @@ extension ZenohWireCodec {
 
     /// Read a publisher's liveliness token (`MP`), or `nil` for any other token and for
     /// one that ``parseEntityToken(_:)`` cannot read.
-    package static func parsePublisherToken(_ token: String) -> ZenohPublisherTokenInfo? {
+    package static func parsePublisherToken(_ token: String) -> ZenohTopicTokenInfo? {
         parseEntityToken(token)?.publisher
     }
 
     /// Components 9 and on of the token of an entity that is not a node.
-    private static func parseTokenEndpoint(_ parts: [Substring]) -> ZenohEntityToken.Endpoint? {
+    private static func parseTokenEndpoint(
+        _ parts: [Substring], kind: ZenohEntityToken.Kind
+    ) -> ZenohEntityToken.Endpoint? {
         guard parts.count >= 12 else { return nil }
         let isHashed = isTypeHashComponent(parts[11])
         let qosIndex = isHashed ? 12 : 11
-        guard qosIndex < parts.count, let qos = parseTokenQoS(parts[qosIndex]) else { return nil }
+        guard qosIndex < parts.count, let qos = parseTokenQoS(parts[qosIndex], kind: kind) else { return nil }
         let name = demangle(parts[9])
         guard name != "/", !parts[10].isEmpty else { return nil }
         let hasHash = isHashed && parts[11] != ROS2Distro.humble.typeHashPlaceholder
@@ -196,14 +206,13 @@ extension ZenohWireCodec {
     /// The reliability and durability of a token's QoS component, or `nil` when it is
     /// not `reliability:durability:history,depth:deadline:lifespan:liveliness`.
     private static func parseTokenQoS(
-        _ component: Substring
+        _ component: Substring, kind: ZenohEntityToken.Kind
     ) -> (reliability: QoSPolicy.Reliability, durability: QoSPolicy.Durability)? {
         let fields = component.split(separator: ":", omittingEmptySubsequences: false)
         guard fields.count == 6, fields[2].contains(",") else { return nil }
-        let reliability: QoSPolicy.Reliability =
-            fields[0].isEmpty || fields[0] == "1" ? .reliable : .bestEffort
+        let isReliable = kind == .subscription ? fields[0] != "2" : fields[0].isEmpty || fields[0] == "1"
         let durability: QoSPolicy.Durability = fields[1] == "1" ? .transientLocal : .volatile
-        return (reliability, durability)
+        return (isReliable ? .reliable : .bestEffort, durability)
     }
 
     /// rmw_zenoh_cpp's `demangle_name`, normalized to an absolute name without empty

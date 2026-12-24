@@ -2,8 +2,8 @@ import SwiftROS2
 import SwiftROS2Transport
 import XCTest
 
-/// `ROS2Context.graph()`: the umbrella groups a session's service servers by name and type
-/// and sorts them, and lists the topics of the same snapshot as `topicGraph()` does.
+/// `ROS2Context.graph()`: the umbrella groups a session's subscriptions and its service
+/// servers by name and type and sorts them, and lists the topics of the same snapshot as `topicGraph()` does.
 final class GraphTests: XCTestCase {
     private func server(
         _ service: String, type: String = "std_srvs/srv/Trigger", node: String = "base", namespace: String = "/"
@@ -56,13 +56,61 @@ final class GraphTests: XCTestCase {
         await ctx.shutdown()
     }
 
+    func testGroupsSubscriptionsByNameAndTypeAndSorts() async throws {
+        func subscription(
+            _ topic: String, type: String = "geometry_msgs/msg/PoseWithCovarianceStamped", node: String,
+            reliability: TransportQoS.Reliability = .reliable, durability: TransportQoS.Durability = .volatile
+        ) -> GraphTopicEndpoint {
+            GraphTopicEndpoint(
+                topicName: topic, typeName: type, reliability: reliability, durability: durability, nodeName: node,
+                nodeNamespace: "/")
+        }
+        func subscriber(
+            _ node: String, _ reliability: QoSProfile.Reliability = .reliable,
+            _ durability: QoSProfile.Durability = .volatile
+        ) -> EndpointQoS {
+            EndpointQoS(reliability: reliability, durability: durability, nodeName: node, nodeNamespace: "/")
+        }
+        let session = MockTopicGraphSession()
+        // Nothing publishes /initialpose, and nothing subscribes to /scan.
+        session.endpoints = [
+            GraphTopicEndpoint(
+                topicName: "/scan", typeName: "sensor_msgs/msg/LaserScan", reliability: .bestEffort,
+                durability: .volatile, nodeName: "lidar", nodeNamespace: "/")
+        ]
+        session.subscriptions = [
+            subscription("/map", type: "nav_msgs/msg/OccupancyGrid", node: "rviz", durability: .transientLocal),
+            subscription("/initialpose", node: "slam", reliability: .bestEffort),
+            subscription("/initialpose", node: "amcl"),
+            subscription("/initialpose", type: "geometry_msgs/msg/PoseStamped", node: "old"),
+        ]
+        let ctx = try await context(session)
+
+        let graph = try await ctx.graph()
+
+        XCTAssertEqual(graph.topics.map(\.name), ["/scan"])
+        XCTAssertEqual(
+            graph.subscribedTopics,
+            [
+                SubscribedTopicInfo(
+                    name: "/initialpose", typeName: "geometry_msgs/msg/PoseStamped", subscribers: [subscriber("old")]),
+                SubscribedTopicInfo(
+                    name: "/initialpose", typeName: "geometry_msgs/msg/PoseWithCovarianceStamped",
+                    subscribers: [subscriber("amcl"), subscriber("slam", .bestEffort)]),
+                SubscribedTopicInfo(
+                    name: "/map", typeName: "nav_msgs/msg/OccupancyGrid",
+                    subscribers: [subscriber("rviz", .reliable, .transientLocal)]),
+            ])
+        await ctx.shutdown()
+    }
+
     func testTopicsAreThoseOfTopicGraph() async throws {
         let session = MockTopicGraphSession()
         session.endpoints = [
-            GraphPublisherEndpoint(
+            GraphTopicEndpoint(
                 topicName: "/scan", typeName: "sensor_msgs/msg/LaserScan", reliability: .bestEffort,
                 durability: .volatile, nodeName: "lidar", nodeNamespace: "/"),
-            GraphPublisherEndpoint(
+            GraphTopicEndpoint(
                 topicName: "/map", typeName: "nav_msgs/msg/OccupancyGrid", reliability: .reliable,
                 durability: .transientLocal, nodeName: "map_server", nodeNamespace: "/"),
         ]
@@ -107,8 +155,20 @@ final class GraphTests: XCTestCase {
         let service = ServiceInfo(
             name: "/dock", typeName: "std_srvs/srv/Trigger",
             servers: [ServiceInfo.Server(nodeName: "n", nodeNamespace: "/")])
-        XCTAssertEqual(ROS2Graph(topics: [], services: [service]), ROS2Graph(topics: [], services: [service]))
-        XCTAssertNotEqual(ROS2Graph(topics: [], services: [service]), ROS2Graph(topics: [], services: []))
+        XCTAssertEqual(
+            ROS2Graph(topics: [], subscribedTopics: [], services: [service]),
+            ROS2Graph(topics: [], subscribedTopics: [], services: [service]))
+        XCTAssertNotEqual(
+            ROS2Graph(topics: [], subscribedTopics: [], services: [service]),
+            ROS2Graph(topics: [], subscribedTopics: [], services: []))
+        let subscribed = SubscribedTopicInfo(
+            name: "/initialpose", typeName: "geometry_msgs/msg/PoseWithCovarianceStamped",
+            subscribers: [
+                EndpointQoS(reliability: .reliable, durability: .volatile, nodeName: "amcl", nodeNamespace: "/")
+            ])
+        XCTAssertNotEqual(
+            ROS2Graph(topics: [], subscribedTopics: [subscribed], services: []),
+            ROS2Graph(topics: [], subscribedTopics: [], services: []))
         XCTAssertNotEqual(service.servers[0], ServiceInfo.Server(nodeName: "n", nodeNamespace: "/a"))
     }
 }

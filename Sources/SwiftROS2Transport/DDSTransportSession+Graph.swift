@@ -1,11 +1,12 @@
 // DDSTransportSession+Graph.swift
-// The graph of a wire DDS session: the writers CycloneDDS discovery lists, attributed to
-// nodes through `ros_discovery_info`. A service server is the writer of its replies.
+// The graph of a wire DDS session: the writers and readers CycloneDDS discovery lists,
+// attributed to nodes through `ros_discovery_info`. A service server is the writer of its
+// replies.
 //
 // DDS discovery knows participants and endpoints, not nodes. Each ROS participant
-// publishes its nodes and their writer gids on `ros_discovery_info`; the session
-// reads those records (`DDSDiscoveryInfoCache`) and attributes a writer by its
-// GUID. Writers of the wire DDS sessions in this process are attributed from their
+// publishes its nodes and their endpoints' gids on `ros_discovery_info`; the session
+// reads those records (`DDSDiscoveryInfoCache`) and attributes an endpoint by its
+// GUID. Endpoints of the wire DDS sessions in this process are attributed from their
 // `DDSParticipantGraph` directly (`DDSInProcessNodeRegistry`), so they are never
 // reported as unknown while their own record is still in flight.
 
@@ -24,13 +25,13 @@ extension DDSTransportSession: TopicGraphSession {
     ///
     /// - Throws: ``TransportError/notConnected`` when the session is closed;
     ///   ``TransportError/sessionUnhealthy(_:)`` when the discovery readers cannot be read.
-    package func publisherEndpoints() async throws -> [GraphPublisherEndpoint] {
+    package func publisherEndpoints() async throws -> [GraphTopicEndpoint] {
         try await graphSnapshot().publishers
     }
 
-    /// Every publisher and service server of the domain, from one read of
-    /// `DCPSPublication`: the `rt/` writers, and the `rr/…Reply` writers as the servers.
-    /// Otherwise as ``publisherEndpoints()``.
+    /// Every publisher, subscription and service server of the domain, from one read of
+    /// `DCPSPublication` and `DCPSSubscription`: the `rt/` writers and readers, and the
+    /// `rr/…Reply` writers as the servers. Otherwise as ``publisherEndpoints()``.
     package func graphSnapshot() async throws -> GraphSnapshot {
         try await withCheckedThrowingContinuation { continuation in
             graphQueue.async {
@@ -60,54 +61,62 @@ extension DDSTransportSession: TopicGraphSession {
 
         let present = Set(
             snapshot.participantGUIDs.map(DDSGUID.prefix)
-                + snapshot.publications.map { DDSGUID.prefix($0.participantGUID) }
+                + (snapshot.publications + snapshot.subscriptions).map { DDSGUID.prefix($0.participantGUID) }
         )
-        // Records of this process's writers win: they are current even while the
-        // writer's own record is still on its way.
-        let recorded = discoveryInfo.writerNodes(keepingParticipants: present, prunedThrough: receivedBeforeSnapshot)
-        let nodes = recorded.merging(DDSInProcessNodeRegistry.shared.writerNodes()) { _, local in local }
+        // Records of this process's endpoints win: they are current even while the
+        // endpoint's own record is still on its way.
+        let recorded = discoveryInfo.endpointNodes(keepingParticipants: present, prunedThrough: receivedBeforeSnapshot)
+        let nodes = recorded.merging(DDSInProcessNodeRegistry.shared.endpointNodes()) { _, local in local }
         return GraphSnapshot(
-            publishers: Self.graphPublishers(snapshot.publications, writerNodes: nodes),
-            serviceServers: Self.graphServiceServers(snapshot.publications, writerNodes: nodes))
+            publishers: Self.graphEndpoints(snapshot.publications, unknownReliability: .bestEffort, nodes: nodes),
+            subscriptions: Self.graphEndpoints(snapshot.subscriptions, unknownReliability: .reliable, nodes: nodes),
+            serviceServers: Self.graphServiceServers(snapshot.publications, nodes: nodes))
     }
 
-    /// The `rt/` writers of `publications` as graph endpoints, attributed through
-    /// `writerNodes` (keyed by the writer's 16-byte GUID).
-    static func graphPublishers(
-        _ publications: [DDSDiscoveredPublication], writerNodes: [[UInt8]: DDSNodeName]
-    ) -> [GraphPublisherEndpoint] {
-        publications.compactMap { publication in
-            guard publication.topicName.hasPrefix("rt/"), publication.topicName.count > 3 else { return nil }
-            let node = writerNodes[DDSGUID.prefix(publication.endpointGUID)]
-            return GraphPublisherEndpoint(
-                topicName: "/" + publication.topicName.dropFirst(3),
-                typeName: TypeNameConverter.toROSTypeName(publication.typeName),
-                reliability: publication.reliability == .reliable ? .reliable : .bestEffort,
-                durability: publication.durability.isTransientLocalOrStronger ? .transientLocal : .volatile,
-                nodeName: node?.name ?? GraphPublisherEndpoint.unknownNodeName,
-                nodeNamespace: node?.namespace ?? GraphPublisherEndpoint.unknownNodeNamespace)
+    /// The `rt/` writers or readers among `endpoints` as graph endpoints, attributed through
+    /// `nodes` (keyed by the endpoint's 16-byte GUID).
+    static func graphEndpoints(
+        _ endpoints: [DDSDiscoveredEndpoint], unknownReliability: TransportQoS.Reliability,
+        nodes: [[UInt8]: DDSNodeName]
+    ) -> [GraphTopicEndpoint] {
+        endpoints.compactMap { endpoint in
+            guard endpoint.topicName.hasPrefix("rt/"), endpoint.topicName.count > 3 else { return nil }
+            let node = nodes[DDSGUID.prefix(endpoint.endpointGUID)]
+            let reliability: TransportQoS.Reliability
+            switch endpoint.reliability {
+            case .reliable: reliability = .reliable
+            case .bestEffort: reliability = .bestEffort
+            case .unknown: reliability = unknownReliability
+            }
+            return GraphTopicEndpoint(
+                topicName: "/" + endpoint.topicName.dropFirst(3),
+                typeName: TypeNameConverter.toROSTypeName(endpoint.typeName),
+                reliability: reliability,
+                durability: endpoint.durability.isTransientLocalOrStronger ? .transientLocal : .volatile,
+                nodeName: node?.name ?? GraphTopicEndpoint.unknownNodeName,
+                nodeNamespace: node?.namespace ?? GraphTopicEndpoint.unknownNodeNamespace)
         }
     }
 
     /// The `rr/<service>Reply` writers of `publications` as service servers, attributed as
-    /// ``graphPublishers(_:writerNodes:)`` does. A client has only a reader there, so a
+    /// ``graphEndpoints(_:unknownReliability:nodes:)`` does. A client has only a reader there, so a
     /// service nobody serves is not listed.
     static func graphServiceServers(
-        _ publications: [DDSDiscoveredPublication], writerNodes: [[UInt8]: DDSNodeName]
+        _ publications: [DDSDiscoveredEndpoint], nodes: [[UInt8]: DDSNodeName]
     ) -> [GraphServiceServer] {
         publications.compactMap { publication in
             guard let name = DDSWireCodec.serviceName(replyTopic: publication.topicName) else { return nil }
-            let node = writerNodes[DDSGUID.prefix(publication.endpointGUID)]
+            let node = nodes[DDSGUID.prefix(publication.endpointGUID)]
             return GraphServiceServer(
                 serviceName: name,
                 typeName: TypeNameConverter.toROSServiceTypeName(ddsResponseTypeName: publication.typeName),
-                nodeName: node?.name ?? GraphPublisherEndpoint.unknownNodeName,
-                nodeNamespace: node?.namespace ?? GraphPublisherEndpoint.unknownNodeNamespace)
+                nodeName: node?.name ?? GraphTopicEndpoint.unknownNodeName,
+                nodeNamespace: node?.namespace ?? GraphTopicEndpoint.unknownNodeNamespace)
         }
     }
 }
 
-extension DDSDiscoveredPublication.Durability {
+extension DDSDiscoveredEndpoint.Durability {
     /// Whether a transient-local reader matches a writer of this durability. TRANSIENT and
     /// PERSISTENT are stronger than TRANSIENT_LOCAL, so it does.
     var isTransientLocalOrStronger: Bool {
@@ -120,7 +129,7 @@ extension DDSDiscoveredPublication.Durability {
 
 // MARK: - Node names
 
-/// The node a DDS writer belongs to.
+/// The node a DDS writer or reader belongs to.
 struct DDSNodeName: Equatable, Sendable {
     /// The absolute namespace, `/` for the root.
     let namespace: String
@@ -168,7 +177,7 @@ final class DDSDiscoveryInfoCache: @unchecked Sendable {
     }
 
     /// Opens the `ros_discovery_info` reader. A reader that cannot be created leaves
-    /// every remote writer unattributed rather than failing the open.
+    /// every remote endpoint unattributed rather than failing the open.
     func start(distro: ROS2Distro) {
         lock.lock()
         preferredGidSize = ParticipantEntitiesInfo.gidSize(for: distro)
@@ -216,7 +225,7 @@ final class DDSDiscoveryInfoCache: @unchecked Sendable {
     }
 
     /// The number of records stored so far. A graph read takes it before it reads the
-    /// discovery snapshot and passes it to ``writerNodes(keepingParticipants:prunedThrough:)``.
+    /// discovery snapshot and passes it to ``endpointNodes(keepingParticipants:prunedThrough:)``.
     var receiveCount: UInt64 {
         lock.lock()
         defer { lock.unlock() }
@@ -224,14 +233,14 @@ final class DDSDiscoveryInfoCache: @unchecked Sendable {
     }
 
     /// Drops the records of participants not in `participants` (16-byte GUIDs), then
-    /// returns the node of every writer the remaining records list.
+    /// returns the node of every writer and reader the remaining records list.
     ///
     /// Only records stored while `receiveCount` was at most `stamp` are dropped. A record
     /// that arrived later may come from a participant discovered after `participants`
     /// was read; it is kept until a later read, whose snapshot lists that participant if
     /// it is still there. A pruned record is not sent again until its participant
-    /// changes its endpoints, so pruning one too early would leave its writers unknown.
-    func writerNodes(
+    /// changes its endpoints, so pruning one too early would leave its endpoints unknown.
+    func endpointNodes(
         keepingParticipants participants: Set<[UInt8]>, prunedThrough stamp: UInt64
     ) -> [[UInt8]: DDSNodeName] {
         lock.lock()
@@ -241,7 +250,7 @@ final class DDSDiscoveryInfoCache: @unchecked Sendable {
         for record in records.values {
             for node in record.nodes {
                 let name = DDSNodeName(namespace: node.namespace, name: node.name)
-                for gid in node.writerGids {
+                for gid in node.writerGids + node.readerGids {
                     result[DDSGUID.prefix(gid)] = name
                 }
             }
@@ -261,8 +270,8 @@ final class DDSDiscoveryInfoCache: @unchecked Sendable {
 
 /// The participant graphs of every open wire DDS session in the process.
 ///
-/// The CycloneDDS domain is process-global, so `DCPSPublication` lists the writers of
-/// every session in the process; this registry attributes them at once, while their
+/// The CycloneDDS domain is process-global, so discovery lists the endpoints of every
+/// session in the process; this registry attributes them at once, while their
 /// `ros_discovery_info` record may still be in flight.
 final class DDSInProcessNodeRegistry: @unchecked Sendable {
     static let shared = DDSInProcessNodeRegistry()
@@ -287,8 +296,8 @@ final class DDSInProcessNodeRegistry: @unchecked Sendable {
         graphs[ObjectIdentifier(graph)] = nil
     }
 
-    /// The node of every writer of the registered sessions, keyed by 16-byte GUID.
-    func writerNodes() -> [[UInt8]: DDSNodeName] {
+    /// The node of every endpoint of the registered sessions, keyed by 16-byte GUID.
+    func endpointNodes() -> [[UInt8]: DDSNodeName] {
         lock.lock()
         graphs = graphs.filter { $0.value.graph != nil }
         let live = graphs.values.compactMap(\.graph)
@@ -296,7 +305,7 @@ final class DDSInProcessNodeRegistry: @unchecked Sendable {
         // Each graph's lock is taken without holding the registry's.
         var result: [[UInt8]: DDSNodeName] = [:]
         for graph in live {
-            result.merge(graph.writerNodes()) { first, _ in first }
+            result.merge(graph.endpointNodes()) { first, _ in first }
         }
         return result
     }

@@ -4,6 +4,28 @@
 import Foundation
 import SwiftROS2Transport
 
+/// One topic of the ROS graph that something subscribes to, with the subscriptions of one
+/// type.
+public struct SubscribedTopicInfo: Sendable, Equatable {
+    /// The absolute topic name, for example `/initialpose`.
+    public let name: String
+    /// The ROS type name, for example `geometry_msgs/msg/PoseWithCovarianceStamped`. A
+    /// topic subscribed to with two types appears as two `SubscribedTopicInfo` values with
+    /// the same `name`.
+    public let typeName: String
+    /// Every known subscription to `name` with type `typeName`, never empty: its node and
+    /// the QoS it asks for. Sorted as ``TopicInfo/publishers``.
+    public let subscribers: [EndpointQoS]
+
+    /// Creates a topic description, for tests and for callers that build a graph
+    /// themselves.
+    public init(name: String, typeName: String, subscribers: [EndpointQoS]) {
+        self.name = name
+        self.typeName = typeName
+        self.subscribers = subscribers
+    }
+}
+
 /// One service of the ROS graph, with the servers of one type.
 public struct ServiceInfo: Sendable, Equatable {
     /// The node that owns one server.
@@ -47,6 +69,13 @@ public struct ServiceInfo: Sendable, Equatable {
 public struct ROS2Graph: Sendable, Equatable {
     /// The published topics, exactly what ``ROS2Context/topicGraph()`` lists.
     public let topics: [TopicInfo]
+    /// The topics that have at least one subscription, whether anything publishes them or
+    /// not, one entry per name and type, sorted by name and then type.
+    ///
+    /// Hidden topics are listed, as in ``topics``: an action client subscribes to
+    /// `/<action>/_action/feedback`. So are this context's own subscriptions; drop them by
+    /// node name and namespace.
+    public let subscribedTopics: [SubscribedTopicInfo]
     /// The services that have at least one server, one entry per name and type, sorted by
     /// name and then type.
     ///
@@ -56,15 +85,16 @@ public struct ROS2Graph: Sendable, Equatable {
     public let services: [ServiceInfo]
 
     /// Creates a graph, for tests and for callers that build one themselves.
-    public init(topics: [TopicInfo], services: [ServiceInfo]) {
+    public init(topics: [TopicInfo], subscribedTopics: [SubscribedTopicInfo], services: [ServiceInfo]) {
         self.topics = topics
+        self.subscribedTopics = subscribedTopics
         self.services = services
     }
 }
 
 extension ROS2Context {
-    /// Returns a snapshot of this context's ROS domain: the published topics and the
-    /// services that have a server.
+    /// Returns a snapshot of this context's ROS domain: the published topics, the subscribed
+    /// ones and the services that have a server.
     ///
     /// ```swift
     /// let graph = try await context.graph()
@@ -92,7 +122,15 @@ extension ROS2Context {
         let snapshot = try await session.graphSnapshot()
         return ROS2Graph(
             topics: Self.topics(from: snapshot.publishers),
+            subscribedTopics: Self.subscribedTopics(from: snapshot.subscriptions),
             services: Self.services(from: snapshot.serviceServers))
+    }
+
+    /// Groups `endpoints` as ``topics(from:)`` does the publishers.
+    static func subscribedTopics(from endpoints: [GraphTopicEndpoint]) -> [SubscribedTopicInfo] {
+        topics(from: endpoints).map {
+            SubscribedTopicInfo(name: $0.name, typeName: $0.typeName, subscribers: $0.publishers)
+        }
     }
 
     /// Groups `servers` by service name and type and sorts the groups and their servers,

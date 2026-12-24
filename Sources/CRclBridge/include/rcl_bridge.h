@@ -315,8 +315,8 @@ int crcl_action_client_destroy(crcl_action_client_t *client);
 
 // MARK: - Graph
 
-/// rmw's reliability and durability policy values, as crcl_graph_snapshot
-/// reports them (rcl_graph.c checks them against rmw at compile time).
+/// rmw's reliability and durability policy values, as crcl_graph_publishers and
+/// crcl_graph_subscriptions report them (rcl_graph.c checks them against rmw at compile time).
 #define CRCL_RMW_RELIABILITY_SYSTEM_DEFAULT 0
 #define CRCL_RMW_RELIABILITY_RELIABLE 1
 #define CRCL_RMW_RELIABILITY_BEST_EFFORT 2
@@ -328,13 +328,14 @@ int crcl_action_client_destroy(crcl_action_client_t *client);
 #define CRCL_RMW_DURABILITY_UNKNOWN 3
 #define CRCL_RMW_DURABILITY_BEST_AVAILABLE 4
 
-/// Invoked by crcl_graph_snapshot once per publisher, on the calling thread.
+/// Invoked by crcl_graph_publishers once per publisher and by crcl_graph_subscriptions
+/// once per subscription, on the calling thread.
 /// `topic_name` is the absolute ROS name and `topic_type` the ROS type name
 /// (`std_msgs/msg/String`); `reliability` and `durability` are rmw's policy
 /// values (CRCL_RMW_*); `node_name` and `node_namespace` are what rmw reports,
-/// rmw's unknown-node strings for a publisher it cannot attribute. The strings
+/// rmw's unknown-node strings for an endpoint it cannot attribute. The strings
 /// are valid only for the duration of the call — copy them.
-typedef void (*crcl_graph_publisher_callback_t)(
+typedef void (*crcl_graph_endpoint_callback_t)(
     void *ctx, const char *topic_name, const char *topic_type, int reliability, int durability,
     const char *node_name, const char *node_namespace);
 
@@ -346,7 +347,11 @@ typedef void (*crcl_graph_publisher_callback_t)(
 /// serialize snapshots of the same node and must not destroy it during one.
 /// Returns 0 on success; non-zero on failure, after which `cb` may have been
 /// called for some publishers (call crcl_last_error()).
-int crcl_graph_snapshot(crcl_node_t *node, crcl_graph_publisher_callback_t cb, void *ctx);
+int crcl_graph_publishers(crcl_node_t *node, crcl_graph_endpoint_callback_t cb, void *ctx);
+
+/// Report every subscription in `node`'s graph, as crcl_graph_publishers does the
+/// publishers, with rcl_get_subscriptions_info_by_topic.
+int crcl_graph_subscriptions(crcl_node_t *node, crcl_graph_endpoint_callback_t cb, void *ctx);
 
 /// Invoked by crcl_graph_service_servers once per service, type and node, on the
 /// calling thread. `service_name` is the absolute ROS name and `service_type` the ROS
@@ -361,7 +366,7 @@ typedef void (*crcl_graph_service_server_callback_t)(
 /// namespace are asked for once: rcl cannot tell them apart. A node that leaves
 /// between the two calls is left out. A server rmw cannot attribute to a node is not
 /// reported. Reads rmw's local graph cache, under the rules and with the return value
-/// of crcl_graph_snapshot.
+/// of crcl_graph_publishers.
 int crcl_graph_service_servers(
     crcl_node_t *node, crcl_graph_service_server_callback_t cb, void *ctx);
 

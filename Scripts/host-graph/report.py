@@ -8,6 +8,7 @@ have in the graph is left out. The commands ask the ros2 daemon, whose graph fil
 it discovers the nodes, so the report is written once two in a row are the same.
 
 - `topics`: every topic the nodes publish, with type, node and QoS (`ros2 topic info -v`)
+- `subscribedTopics`: the same for every topic they subscribe to
 - `services`: every service the nodes serve, by node (`ros2 node info`)
 - `listedServices`: `ros2 service list`, which also has the names only a client asks for
 - `actions`: every action with its servers and clients (`ros2 action list`, `… info`)
@@ -50,8 +51,8 @@ def full_name(namespace, name):
     return f"{namespace.rstrip('/')}/{name}"
 
 
-def publishers(topic, nodes):
-    """The publishers of `topic` that `nodes` own, from `ros2 topic info -v`."""
+def endpoints(topic, nodes):
+    """The publishers and the subscriptions of `topic` that `nodes` own, from `ros2 topic info -v`."""
     found, endpoint = [], {}
     for line in ros2("topic", "info", "-v", topic):
         key, _, value = line.strip().partition(": ")
@@ -60,11 +61,11 @@ def publishers(topic, nodes):
             found.append(endpoint)
         elif found:
             endpoint[key] = value
-    rows = []
+    rows = {"PUBLISHER": [], "SUBSCRIPTION": []}
     for endpoint in found:
         node = full_name(endpoint["Node namespace"], endpoint["name"])
-        if endpoint["Endpoint type"] == "PUBLISHER" and node in nodes:
-            rows.append(
+        if node in nodes:
+            rows[endpoint["Endpoint type"]].append(
                 {
                     "topic": topic,
                     "type": endpoint["Topic type"],
@@ -90,17 +91,28 @@ def action(name, type_name, nodes):
 
 def read(nodes, pool):
     info = dict(zip(nodes, pool.map(lambda node: ros2("node", "info", "--include-hidden", node), nodes)))
-    topics = sorted({name for lines in info.values() for name, _ in node_section(lines, "Publishers")})
+    topics = sorted(
+        {
+            name
+            for lines in info.values()
+            for title in ("Publishers", "Subscribers")
+            for name, _ in node_section(lines, title)
+        })
     services = sorted(
         (name, type_name, node)
         for node, lines in info.items()
         for name, type_name in node_section(lines, "Service Servers"))
     listed = pool.submit(ros2, "service", "list", "-t", "--include-hidden-services")
     actions = [pair for line in ros2("action", "list", "-t") for pair in name_and_type(line)]
-    rows = [row for rows in pool.map(lambda topic: publishers(topic, nodes), topics) for row in rows]
+    found = list(pool.map(lambda topic: endpoints(topic, nodes), topics))
+
+    def rows(kind):
+        return sorted((row for rows in found for row in rows[kind]), key=lambda row: (row["topic"], row["node"]))
+
     return {
         "nodes": nodes,
-        "topics": sorted(rows, key=lambda row: (row["topic"], row["node"])),
+        "topics": rows("PUBLISHER"),
+        "subscribedTopics": rows("SUBSCRIPTION"),
         "services": [{"name": name, "type": type_name, "node": node} for name, type_name, node in services],
         "listedServices": [
             {"name": name, "type": type_name} for line in listed.result() for name, type_name in name_and_type(line)

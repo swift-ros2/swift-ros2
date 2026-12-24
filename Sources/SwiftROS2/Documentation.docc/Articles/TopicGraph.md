@@ -50,8 +50,8 @@ Swift type), and node namespaces are absolute, `/` for the root namespace.
 
 ## Services
 
-``ROS2Context/graph()`` returns the topics and the services of one moment. Its
-``ROS2Graph/topics`` are what ``ROS2Context/topicGraph()`` returns; its
+``ROS2Context/graph()`` returns the topics, the subscribed topics and the services of one
+moment. Its ``ROS2Graph/topics`` are what ``ROS2Context/topicGraph()`` returns; its
 ``ROS2Graph/services`` hold one ``ServiceInfo`` per service name and type, with the nodes
 that serve it:
 
@@ -74,8 +74,34 @@ for service in graph.services where service.typeName == "std_srvs/srv/Trigger" {
 - **Actions.** A node that publishes `/<action>/_action/feedback` with a type that ends in
   `_FeedbackMessage` is a server of that action, the rule `ros2 action list` uses.
 
-An app that polls both lists polls ``ROS2Context/graph()`` alone: a second poll of
-``ROS2Context/topicGraph()`` tells it nothing more. On wire Zenoh the router answers
+## Subscriptions
+
+``ROS2Graph/subscribedTopics`` hold one ``SubscribedTopicInfo`` per topic name and type that
+something subscribes to, whether or not anything publishes it. They tell an app where a
+robot listens, for example which topic takes an initial pose:
+
+```swift
+let graph = try await context.graph()
+let poses = graph.subscribedTopics.filter {
+    $0.typeName == "geometry_msgs/msg/PoseWithCovarianceStamped"
+}
+for topic in poses {
+    print(topic.name, "is read by", topic.subscribers.map(\.nodeName))
+}
+```
+
+- **Your own subscriptions.** They are listed, as your own publishers are.
+- **Conservative QoS.** An ``EndpointQoS`` of a subscription is what it asks for. A
+  reliability the transport cannot read is reported as
+  ``QoSProfile/Reliability/reliable``, the other way round than for a publisher: a
+  publisher that offers more than a subscription asks for still reaches it.
+- **Publishing to it.** Offer at least what every subscription asks for: reliable when one
+  of them is reliable, transient-local when one of them is transient-local.
+- **Action clients.** A node that subscribes to `/<action>/_action/feedback` is a client of
+  that action.
+
+An app that polls more than the published topics polls ``ROS2Context/graph()`` alone: a
+second poll of ``ROS2Context/topicGraph()`` tells it nothing more. On wire Zenoh the router answers
 ``ROS2Context/graph()`` with the tokens of every endpoint and node of the domain, and
 ``ROS2Context/topicGraph()`` with those of the publishers only, so an app that needs the
 topics alone keeps the latter. What follows holds for both.

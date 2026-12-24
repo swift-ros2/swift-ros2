@@ -17,16 +17,16 @@ extension ZenohTransportSession: TopicGraphSession {
     ///   its router; ``TransportError/sessionUnhealthy(_:)`` when the router does not
     ///   answer in time, the query fails, a timed-out query is still pending, or the
     ///   session is graph-stalled.
-    package func publisherEndpoints() async throws -> [GraphPublisherEndpoint] {
+    package func publisherEndpoints() async throws -> [GraphTopicEndpoint] {
         let (config, codec) = try openState()
         let keyExpr = codec.makePublisherLivelinessQuery(domainId: config.domainId)
         return try await tokens(keyExpr, through: publisherQueries).compactMap { token in
-            ZenohWireCodec.parsePublisherToken(token).map(GraphPublisherEndpoint.init(zenohToken:))
+            ZenohWireCodec.parsePublisherToken(token).map(GraphTopicEndpoint.init(zenohToken:))
         }
     }
 
-    /// Every publisher and service server of the domain, read from the liveliness tokens
-    /// of all its entities.
+    /// Every publisher, subscription and service server of the domain, read from the
+    /// liveliness tokens of all its entities.
     ///
     /// One liveliness query per call, on `@ros2_lv/<domain>/**`, the key rmw_zenoh_cpp
     /// itself subscribes to. Otherwise as ``publisherEndpoints()``, with a single flight
@@ -37,7 +37,8 @@ extension ZenohTransportSession: TopicGraphSession {
         let entities = try await tokens(keyExpr, through: snapshotQueries)
             .compactMap(ZenohWireCodec.parseEntityToken)
         return GraphSnapshot(
-            publishers: entities.compactMap(\.publisher).map(GraphPublisherEndpoint.init(zenohToken:)),
+            publishers: entities.compactMap(\.publisher).map(GraphTopicEndpoint.init(zenohToken:)),
+            subscriptions: entities.compactMap(\.subscription).map(GraphTopicEndpoint.init(zenohToken:)),
             serviceServers: entities.compactMap(GraphServiceServer.init(zenohEntity:)))
     }
 
@@ -58,8 +59,8 @@ extension ZenohTransportSession: TopicGraphSession {
     }
 }
 
-extension GraphPublisherEndpoint {
-    init(zenohToken info: ZenohPublisherTokenInfo) {
+extension GraphTopicEndpoint {
+    init(zenohToken info: ZenohTopicTokenInfo) {
         self.init(
             topicName: info.topicName,
             typeName: info.typeName,

@@ -285,16 +285,16 @@ final class DDSParticipantGraph: @unchecked Sendable {
         }
     }
 
-    /// The node of every writer recorded under a node, keyed by the writer's 16-byte
-    /// GUID. The topic graph attributes this process's writers through it
+    /// The node of every writer and reader recorded under a node, keyed by the endpoint's
+    /// 16-byte GUID. The graph attributes this process's endpoints through it
     /// (``DDSInProcessNodeRegistry``) without waiting for their record to come back.
-    func writerNodes() -> [[UInt8]: DDSNodeName] {
+    func endpointNodes() -> [[UInt8]: DDSNodeName] {
         lock.lock()
         defer { lock.unlock() }
         var result: [[UInt8]: DDSNodeName] = [:]
         for node in nodes {
-            for writer in node.writers {
-                result[Array(writer.gid.prefix(16))] = DDSNodeName(namespace: node.namespace, name: node.name)
+            for gid in node.writers.map(\.gid) + node.readers.map(\.gid) {
+                result[Array(gid.prefix(16))] = DDSNodeName(namespace: node.namespace, name: node.name)
             }
         }
         return result

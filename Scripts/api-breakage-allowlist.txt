@@ -126,3 +126,20 @@ API breakage: func TopicGraphSession.graphSnapshot() has been added as a protoco
 # 3.4: the wait for a publisher's history is an option of the subscription, so the
 # constant is gone. A `package` declaration, listed by the digest.
 API breakage: var ZenohTransportSession.historyQueryTimeoutMs has been removed
+
+# 3.4: the graph reads the subscriptions as well, so the records of a publisher became
+# those of a topic endpoint. `package` declarations, listed by the digest;
+# ROS2Context.topicGraph() and TopicInfo are unchanged.
+API breakage: accessor DDSDiscoverySnapshot.publications.Get() has return type change from [SwiftROS2Transport.DDSDiscoveredPublication] to [SwiftROS2Transport.DDSDiscoveredEndpoint]
+API breakage: constructor DDSDiscoverySnapshot.init(publications:participantGUIDs:) has been removed
+API breakage: func DDSTransportSession.publisherEndpoints() has return type change from [SwiftROS2Transport.GraphPublisherEndpoint] to [SwiftROS2Transport.GraphTopicEndpoint]
+API breakage: func RclClientProtocol.graphPublishers(node:) has return type change from [SwiftROS2Transport.RclGraphPublisherRecord] to [SwiftROS2Transport.RclGraphEndpointRecord]
+API breakage: func RclTransportSession.publisherEndpoints() has return type change from [SwiftROS2Transport.GraphPublisherEndpoint] to [SwiftROS2Transport.GraphTopicEndpoint]
+API breakage: func TopicGraphSession.publisherEndpoints() has return type change from [SwiftROS2Transport.GraphPublisherEndpoint] to [SwiftROS2Transport.GraphTopicEndpoint]
+API breakage: func ZenohTransportSession.publisherEndpoints() has return type change from [SwiftROS2Transport.GraphPublisherEndpoint] to [SwiftROS2Transport.GraphTopicEndpoint]
+API breakage: func ZenohWireCodec.parsePublisherToken(_:) has return type change from SwiftROS2Wire.ZenohPublisherTokenInfo? to SwiftROS2Wire.ZenohTopicTokenInfo?
+API breakage: struct DDSDiscoveredPublication has been removed
+API breakage: struct GraphPublisherEndpoint has been removed
+API breakage: struct RclGraphPublisherRecord has been removed
+API breakage: struct ZenohPublisherTokenInfo has been removed
+API breakage: var DDSDiscoverySnapshot.publications has declared type change from [SwiftROS2Transport.DDSDiscoveredPublication] to [SwiftROS2Transport.DDSDiscoveredEndpoint]

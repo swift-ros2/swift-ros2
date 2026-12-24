@@ -43,34 +43,47 @@ final class ZenohTopicGraphIntegrationTests: XCTestCase {
         }
         // A client is no server: its service is not listed.
         let client = try await node.createClient(TriggerSrv.self, name: "elsewhere")
+        // Nothing publishes on it, and it is listed all the same.
+        let command = try await node.createSubscription(StringMsg.self, topic: "command", qos: .reliableSensor)
+        let actionClient = try await node.createActionClient(FibonacciAction.self, name: "fibonacci")
 
-        func publisher(
+        func endpoint(
             _ reliability: QoSProfile.Reliability, _ durability: QoSProfile.Durability
         ) -> [EndpointQoS] {
             [EndpointQoS(reliability: reliability, durability: durability, nodeName: "pub_node", nodeNamespace: "/gt")]
         }
         let expected = [
             TopicInfo(
-                name: "/gt/chatter", typeName: StringMsg.typeInfo.typeName, publishers: publisher(.reliable, .volatile)),
+                name: "/gt/chatter", typeName: StringMsg.typeInfo.typeName, publishers: endpoint(.reliable, .volatile)),
             TopicInfo(
                 name: "/gt/chatter_be", typeName: StringMsg.typeInfo.typeName,
-                publishers: publisher(.bestEffort, .volatile)),
+                publishers: endpoint(.bestEffort, .volatile)),
             TopicInfo(
                 name: "/gt/fibonacci/_action/feedback", typeName: "example_interfaces/action/Fibonacci_FeedbackMessage",
-                publishers: publisher(.reliable, .volatile)),
+                publishers: endpoint(.reliable, .volatile)),
             TopicInfo(
                 name: "/gt/fibonacci/_action/status", typeName: "action_msgs/msg/GoalStatusArray",
-                publishers: publisher(.reliable, .transientLocal)),
+                publishers: endpoint(.reliable, .transientLocal)),
             TopicInfo(
                 name: "/gt/status_latched", typeName: "action_msgs/msg/GoalStatusArray",
-                publishers: publisher(.reliable, .transientLocal)),
+                publishers: endpoint(.reliable, .transientLocal)),
         ]
 
         func service(_ name: String, _ typeName: String) -> ServiceInfo {
             ServiceInfo(name: name, typeName: typeName, servers: [.init(nodeName: "pub_node", nodeNamespace: "/gt")])
         }
+        func subscribed(
+            _ name: String, _ typeName: String, _ durability: QoSProfile.Durability = .volatile
+        ) -> SubscribedTopicInfo {
+            SubscribedTopicInfo(name: name, typeName: typeName, subscribers: endpoint(.reliable, durability))
+        }
         let expectedGraph = ROS2Graph(
             topics: expected,
+            subscribedTopics: [
+                subscribed("/gt/command", StringMsg.typeInfo.typeName),
+                subscribed("/gt/fibonacci/_action/feedback", "example_interfaces/action/Fibonacci_FeedbackMessage"),
+                subscribed("/gt/fibonacci/_action/status", "action_msgs/msg/GoalStatusArray", .transientLocal),
+            ],
             services: [
                 service("/gt/fibonacci/_action/cancel_goal", "action_msgs/srv/CancelGoal"),
                 service("/gt/fibonacci/_action/get_result", "example_interfaces/action/Fibonacci_GetResult"),
@@ -79,8 +92,8 @@ final class ZenohTopicGraphIntegrationTests: XCTestCase {
             ])
 
         // The router learns the tokens asynchronously: poll.
-        var seen = ROS2Graph(topics: [], services: [])
-        await waitUntil("the observer's graph lists the publishers and the servers") {
+        var seen = ROS2Graph(topics: [], subscribedTopics: [], services: [])
+        await waitUntil("the observer's graph lists every endpoint") {
             seen = (try? await observerCtx.graph()) ?? seen
             return seen == expectedGraph
         }
@@ -88,17 +101,18 @@ final class ZenohTopicGraphIntegrationTests: XCTestCase {
         let topics = try await observerCtx.topicGraph()
         XCTAssertEqual(topics, expected)
 
-        // The publishing context lists its own publishers and servers too.
+        // The publishing context lists its own endpoints too.
         let own = try await pubCtx.topicGraph()
         XCTAssertEqual(own, expected)
         let ownGraph = try await pubCtx.graph()
         XCTAssertEqual(ownGraph, expectedGraph)
 
         // A shut-down context's endpoints leave the graph; its own calls fail.
-        _ = (reliable, latched, bestEffort, server, reset, client)
+        _ = (reliable, latched, bestEffort, server, reset, client, command, actionClient)
         await pubCtx.shutdown()
-        await waitUntil("the publishers and the servers leave the graph") {
-            ((try? await observerCtx.graph()) ?? expectedGraph) == ROS2Graph(topics: [], services: [])
+        await waitUntil("the endpoints leave the graph") {
+            ((try? await observerCtx.graph()) ?? expectedGraph)
+                == ROS2Graph(topics: [], subscribedTopics: [], services: [])
         }
         do {
             _ = try await pubCtx.topicGraph()

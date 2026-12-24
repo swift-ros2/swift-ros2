@@ -48,9 +48,9 @@ final class ZenohTopicGraphTests: XCTestCase {
     }
 
     private func ownChatter(_ qos: (TransportQoS.Reliability, TransportQoS.Durability) = (.reliable, .volatile))
-        -> GraphPublisherEndpoint
+        -> GraphTopicEndpoint
     {
-        GraphPublisherEndpoint(
+        GraphTopicEndpoint(
             topicName: "/gt/chatter", typeName: "std_msgs/msg/String", reliability: qos.0, durability: qos.1,
             nodeName: "pub_node", nodeNamespace: "/gt")
     }
@@ -92,10 +92,10 @@ final class ZenohTopicGraphTests: XCTestCase {
         XCTAssertEqual(
             Set(endpoints),
             [
-                GraphPublisherEndpoint(
+                GraphTopicEndpoint(
                     topicName: "/chatter", typeName: "std_msgs/msg/String", reliability: .reliable,
                     durability: .volatile, nodeName: "talker", nodeNamespace: "/"),
-                GraphPublisherEndpoint(
+                GraphTopicEndpoint(
                     topicName: "/gt/map", typeName: "nav_msgs/msg/OccupancyGrid", reliability: .reliable,
                     durability: .transientLocal, nodeName: "map_server", nodeNamespace: "/gt"),
             ])
@@ -259,14 +259,14 @@ final class ZenohTopicGraphTests: XCTestCase {
     private let remoteDock =
         "@ros2_lv/0/bb22/3/20/SS/%/%gt/base/%gt%dock/std_srvs::srv::dds_::Trigger_/RIHS01_00/::,10:,:,:,,"
 
-    func testGraphSnapshotReadsPublishersAndServiceServersWithOneQueryOnTheDomain() async throws {
+    func testGraphSnapshotReadsEveryListWithOneQueryOnTheDomain() async throws {
         let (session, client) = try await openSession(domainId: 7)
         defer { try? session.close() }
         client.remoteLivelinessTokens =
             [
                 remoteChatter, remoteDock,
                 "@ros2_lv/0/bb22/3/3/NN/%/%gt/base",
-                "@ros2_lv/0/cc/1/2/MS/%/%/n/%chatter/std_msgs::msg::dds_::String_/::,10:,:,:,,",
+                "@ros2_lv/0/cc/1/2/MS/%/%/n/%cmd/std_msgs::msg::dds_::String_/2:1:,10:,:,:,,/backends:cpu:",
                 "@ros2_lv/0/cc/1/3/SC/%/%/n/%gt%undock/std_srvs::srv::dds_::Trigger_/::,10:,:,:,,",
                 "@ros2_lv/0/cc/1/4/SS/%/%/n/%broken/std_srvs::srv::dds_::Trigger_/garbage",
             ].map { $0.replacingOccurrences(of: "@ros2_lv/0/", with: "@ros2_lv/7/") } + [remoteMap]
@@ -275,6 +275,13 @@ final class ZenohTopicGraphTests: XCTestCase {
 
         XCTAssertEqual(client.livelinessGets, ["@ros2_lv/7/**"])
         XCTAssertEqual(graph.publishers.map(\.topicName), ["/chatter"])
+        XCTAssertEqual(
+            graph.subscriptions,
+            [
+                GraphTopicEndpoint(
+                    topicName: "/cmd", typeName: "std_msgs/msg/String", reliability: .bestEffort,
+                    durability: .transientLocal, nodeName: "n", nodeNamespace: "/")
+            ])
         // Neither the client of /gt/undock nor the token that does not parse.
         XCTAssertEqual(
             graph.serviceServers,
@@ -318,6 +325,40 @@ final class ZenohTopicGraphTests: XCTestCase {
                 Set(publishers.map(\.topicName)), ["/fibonacci/_action/feedback", "/fibonacci/_action/status"])
 
             try service.close()
+            try action.close()
+            graph = try await session.graphSnapshot()
+            XCTAssertEqual(graph, GraphSnapshot(), "echoes: \(echoes)")
+        }
+    }
+
+    /// As the servers: a subscription, and an action client's two.
+    func testOwnSubscriptionsAreListedUntilTheyClose() async throws {
+        for echoes in [true, false] {
+            let client = MockZenohClient()
+            client.livelinessEchoesOwnTokens = echoes
+            let (session, _) = try await openSession(client)
+            defer { try? session.close() }
+            let subscription = try session.createSubscriber(
+                topic: "/gt/chatter", typeName: "std_msgs/msg/String", typeHash: nil, qos: .default,
+                nodeName: "pub_node", nodeNamespace: "/gt", handler: { _, _ in })
+            let action = try session.createActionClient(
+                name: "/fibonacci", actionTypeName: "example_interfaces/action/Fibonacci",
+                roleTypeHashes: ActionRoleTypeHashes(
+                    sendGoalRequest: nil, sendGoalResponse: nil, cancelGoalRequest: nil, cancelGoalResponse: nil,
+                    getResultRequest: nil, getResultResponse: nil, feedbackMessage: nil, statusArray: nil),
+                qos: .default)
+
+            var graph = try await session.graphSnapshot()
+            XCTAssertEqual(
+                Set(graph.subscriptions.map(\.topicName)),
+                ["/gt/chatter", "/fibonacci/_action/feedback", "/fibonacci/_action/status"], "echoes: \(echoes)")
+            XCTAssertEqual(graph.subscriptions.count, 3)
+            XCTAssertTrue(graph.subscriptions.contains(ownChatter()))
+            // Neither the subscriptions nor the client's services reach the other lists.
+            XCTAssertEqual(graph.publishers, [])
+            XCTAssertEqual(graph.serviceServers, [])
+
+            try subscription.close()
             try action.close()
             graph = try await session.graphSnapshot()
             XCTAssertEqual(graph, GraphSnapshot(), "echoes: \(echoes)")
