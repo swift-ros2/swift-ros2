@@ -714,6 +714,53 @@ final class ZenohTransportSessionTests: XCTestCase {
         }
     }
 
+    /// A subscription that takes every version of its type has a wildcard where its key has the
+    /// hash, and a token with all 13 components, because rmw_zenoh_cpp rejects a shorter one.
+    func testSubscriberOfAnyTypeHash() async throws {
+        let options = TransportSubscriberOptions(matchesAnyTypeHash: true)
+        let latched = TransportQoS(reliability: .reliable, durability: .transientLocal, history: .keepLast(1))
+        let type = "sensor_msgs::msg::dds_::PointCloud2_"
+        let zeros = "RIHS01_0000000000000000000000000000000000000000000000000000000000000000"
+        let subscribe = {
+            (distro: ROS2Distro, typeHash: String?, qos: TransportQoS) async throws -> MockZenohClient in
+            let (session, client) = try await self.openSession(wireMode: distro)
+            _ = try session.createSubscriber(
+                topic: "/e2e/points", typeName: "sensor_msgs/msg/PointCloud2", typeHash: typeHash, qos: qos,
+                nodeName: "tool", nodeNamespace: "/", options: options
+            ) { _, _ in }
+            return client
+        }
+        let token = { (client: MockZenohClient) in
+            client.livelinessDeclarations[0].components(separatedBy: "/tool/%e2e%points/").last
+        }
+
+        for distro: ROS2Distro in [.jazzy, .kilted] {
+            let client = try await subscribe(distro, nil, .sensorData)
+            XCTAssertEqual(client.subscriptions.map(\.key), ["0/e2e/points/\(type)/*"], "\(distro)")
+            XCTAssertEqual(token(client), "\(type)/\(zeros)/::,10:,:,:,,", "\(distro)")
+            XCTAssertEqual(client.livelinessDeclarations[0].components(separatedBy: "/").count, 13)
+        }
+        for distro: ROS2Distro in [.lyrical, .rolling] {
+            let client = try await subscribe(distro, nil, .sensorData)
+            XCTAssertEqual(
+                client.subscriptions.map(\.key), ["0/e2e/points/\(type)/*", "0/e2e/points/\(type)/*/_buf_cpu"],
+                "\(distro)")
+            XCTAssertEqual(token(client), "\(type)/\(zeros)/::,10:,:,:,,/backends:cpu:", "\(distro)")
+        }
+
+        // What the caches hold is asked for with the same wildcard.
+        let cached = try await subscribe(.jazzy, nil, latched)
+        XCTAssertEqual(cached.historyQueries.map(\.keyExpr), ["0/e2e/points/\(type)/*/@adv/**"])
+
+        // Humble has one placeholder for every type, and a hash that is given is used.
+        let humble = try await subscribe(.humble, nil, .sensorData)
+        XCTAssertEqual(humble.subscriptions.map(\.key), ["0/e2e/points/\(type)/TypeHashNotSupported"])
+        XCTAssertEqual(token(humble), "\(type)/TypeHashNotSupported/::,10:,:,:,,")
+        let exact = try await subscribe(.jazzy, "RIHS01_cloud", .sensorData)
+        XCTAssertEqual(exact.subscriptions.map(\.key), ["0/e2e/points/\(type)/RIHS01_cloud"])
+        XCTAssertEqual(token(exact), "\(type)/RIHS01_cloud/::,10:,:,:,,")
+    }
+
     // MARK: - Publisher GID
 
     private func publishedGid(_ client: MockZenohClient, key: String) throws -> [UInt8] {

@@ -60,6 +60,8 @@ identical on both backends.
 - ``ROS2Subscription``
 - ``SubscriptionDelivery``
 - ``SubscriptionOptions``
+- ``ROS2RawSubscription``
+- ``ROS2RawMessage``
 
 ### Graph
 

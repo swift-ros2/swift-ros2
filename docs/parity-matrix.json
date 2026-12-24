@@ -299,6 +299,40 @@
       }
     },
     {
+      "apiSymbol" : "ROS2Node.createRawSubscription(topic:typeName:typeHash:qos:options:handler:)",
+      "evidence" : "Umbrella-only on DDS and RCL: the transports below the session seam already hand over raw CDR payloads by topic and type name, and ROS2RawSubscription stamps each one and calls the handler on the receive thread. A type outside the marshal registry goes through RCL route b (subscribe.serialized.non_bundled), whose reader has no ROS node, so `ros2 topic info -v` lists it without one; the zenoh-rmw variant throws unsupportedFeature there. pure-Swift wire Zenoh without a type hash: subscribes to <key>/* (from Lyrical also <key>/*/_buf_cpu), queries <key>/*/@adv/**, and declares its MS token with RIHS01_ and 64 zeros.",
+      "id" : "subscribe.raw",
+      "platforms" : [
+        "iOS",
+        "Catalyst",
+        "macOS",
+        "visionOS",
+        "Linux"
+      ],
+      "pureSwift" : "supported",
+      "rcl" : "supported",
+      "severity" : "minor",
+      "typeApplicability" : "n-a",
+      "verification" : {
+        "correctness" : {
+          "value" : "HostSubscriptionTests through Scripts/host-graph/check.sh: Image, PolygonStamped and a latched PointCloud2 of an rclpy node arrive by type name, the host lists the subscriptions and rejects no token (ci: the wire transports against Jazzy and Lyrical; ci-rcl: Linux RCL on rmw_cyclonedds_cpp); RawSubscriptionTests (mock); ZenohTransportSessionTests (key, history query and token on every distribution); ZenohMatchingIntegrationTests: two versions of one type through a router",
+          "verdict" : "pass"
+        },
+        "latency" : {
+          "value" : "n/a — the receive path of the typed subscription without its decode",
+          "verdict" : "na"
+        },
+        "resource" : {
+          "value" : "n/a — keeps no message",
+          "verdict" : "na"
+        },
+        "soak" : {
+          "value" : "n/a — not a streaming publish data path (or covered by corpus / publish-side soak)",
+          "verdict" : "na"
+        }
+      }
+    },
+    {
       "apiSymbol" : "ROS2Context.topicGraph()",
       "evidence" : "rcl_graph.c crcl_graph_snapshot (rcl_get_topic_names_and_types, then rcl_get_publishers_info_by_topic per name, inside the signal mask scope); RclClient.graphPublishers; RclTransportSession+Graph.swift reads it through the internal _swift_ros2_graph node (created on the first call, destroyed in close() before the context) on a serial graph queue under one lock, and maps RELIABLE / TRANSIENT_LOCAL, every other rmw value reading as best effort / volatile. Endpoints without ros_discovery_info (route-b raw writers, non-ROS writers) carry rmw's unknown node strings. pure-Swift: wire Zenoh lists publishers from the MP liveliness tokens, wire DDS from DCPSPublication and ros_discovery_info.",
       "id" : "graph.topics",

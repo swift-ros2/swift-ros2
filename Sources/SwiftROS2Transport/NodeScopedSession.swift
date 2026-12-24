@@ -8,9 +8,13 @@ package struct TransportSubscriberOptions: Sendable, Equatable {
     /// How long a transient-local subscriber waits for the publishers' caches, on the
     /// transport that asks them itself (wire Zenoh).
     package var historyTimeout: Duration
+    /// Whether a subscriber that was given no type hash takes every version of its type, on
+    /// the transport that tells them apart (wire Zenoh).
+    package var matchesAnyTypeHash: Bool
 
-    package init(historyTimeout: Duration = .seconds(5)) {
+    package init(historyTimeout: Duration = .seconds(5), matchesAnyTypeHash: Bool = false) {
         self.historyTimeout = historyTimeout
+        self.matchesAnyTypeHash = matchesAnyTypeHash
     }
 }
 

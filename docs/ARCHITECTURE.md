@@ -170,6 +170,15 @@ seam, so both delivery modes behave the same on every transport:
   the closed flag before each handler call, so at most one call that already
   passed the check runs after `cancel()` returns.
 
+`ROS2RawSubscription` (`RawSubscription.swift`) takes the same payload one step earlier: it
+stamps it and calls the handler on the receive thread, with no decoding and no queue.
+Without a type hash its transport subscriber is asked for every version of the type
+(`TransportSubscriberOptions.matchesAnyTypeHash`). Wire Zenoh then subscribes to
+`<domain>/<topic>/<type>/*`, asks the caches with the same wildcard, and announces the
+subscription with a hash of zeros: a liveliness token has no wildcards, and rmw_zenoh_cpp
+rejects one without a hash, after which a Lyrical publisher of a type with a `uint8[]`
+sends it nothing. The other transports match by type name alone.
+
 ## Graph
 
 `ROS2Context.graph()` (`Sources/SwiftROS2/Graph.swift`) and `topicGraph()`
