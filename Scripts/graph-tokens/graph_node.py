@@ -9,7 +9,14 @@ Run it with the RMW whose graph is wanted, for example
 action server and an action client. `/helper`, in the root namespace, serves the same
 `/gt34/reset` as `/gt34/graph_node` and a service of its own. The action is
 `tf2_msgs/action/LookupTransform`, because every ros-base installation has it.
+
+`--latched-bytes N` adds a publisher of `/gt34/cloud_map`, which latches one `PointCloud2` with N
+bytes of data, for the tests that read what a real publisher has cached. `record.sh` does not
+ask for it.
 """
+
+import argparse
+from array import array
 
 import rclpy
 from rclpy.action import ActionClient, ActionServer
@@ -30,6 +37,10 @@ BEST_EFFORT = QoSProfile(depth=5, reliability=ReliabilityPolicy.BEST_EFFORT)
 
 
 def main():
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--latched-bytes", type=int, default=0)
+    latched_bytes = parser.parse_args().latched_bytes
+
     rclpy.init()
     node = Node("graph_node", namespace="/gt34")
     node.create_publisher(String, "chatter", RELIABLE)
@@ -43,6 +54,12 @@ def main():
     node.create_client(Empty, "clear")
     ActionServer(node, LookupTransform, "lookup", lambda _: LookupTransform.Result())
     ActionClient(node, LookupTransform, "other_lookup")
+
+    if latched_bytes > 0:
+        # 0 to 250 over and over: 251 is prime, so a lost or repeated piece changes the bytes.
+        data = array("B", (bytes(range(251)) * (latched_bytes // 251 + 1))[:latched_bytes])
+        cloud = PointCloud2(height=1, width=latched_bytes, point_step=1, row_step=latched_bytes, data=data)
+        node.create_publisher(PointCloud2, "cloud_map", LATCHED).publish(cloud)
 
     helper = Node("helper")
     helper.create_service(Trigger, "/gt34/reset", lambda _, response: response)

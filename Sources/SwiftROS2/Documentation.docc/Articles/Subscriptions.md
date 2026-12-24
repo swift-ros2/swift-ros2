@@ -19,6 +19,7 @@ Three overloads create a subscription:
 | ``ROS2Node/createSubscription(_:topic:qos:)`` | `.stream` | none; iterate ``ROS2Subscription/messages`` or call ``ROS2Subscription/onMessage(_:)`` |
 | ``ROS2Node/createSubscription(_:topic:qos:delivery:)`` | the one you pass | none; call ``ROS2Subscription/onMessage(_:)`` |
 | ``ROS2Node/createSubscription(_:topic:qos:delivery:handler:)`` | the one you pass | attached before the transport subscriber exists |
+| ``ROS2Node/createSubscription(_:topic:qos:delivery:options:handler:)`` | the one you pass | the same, with ``SubscriptionOptions`` |
 
 A call without `delivery:` resolves to the first overload, so 3.0 code keeps its
 behavior. The two newer overloads take `qos:` without a default.
@@ -98,11 +99,31 @@ How a late joiner gets the cached samples depends on the transport:
 
 - **Wire Zenoh.** The subscription queries the caches of the topic's transient-local
   publishers once, when it is created, and delivers the replies before the live samples
-  that arrived meanwhile. The query waits at most 5 s, and up to 1000 live samples are
-  held while it runs. A publisher that appears later is not queried; its later publishes
+  that arrived meanwhile. The query waits at most 5 s, or as long as you say (see
+  below), and up to 1000 live samples are held while it runs. A publisher that appears later is not queried; its later publishes
   reach the subscription directly. A volatile publisher has no cache.
 - **Wire DDS and RCL.** CycloneDDS and rmw replay the cached samples while the reader is
   created.
+
+## Waiting longer for a large latched message
+
+On wire Zenoh a cached message that arrives after the query has ended is dropped, and
+nothing asks for it again. A point cloud map over Wi-Fi can take longer than 5 s. Pass
+``SubscriptionOptions`` with a longer ``SubscriptionOptions/historyTimeout``:
+
+```swift
+let map = try await node.createSubscription(
+    PointCloud2.self, topic: "map/pointcloud", qos: .latched, delivery: .latestOnly,
+    options: SubscriptionOptions(historyTimeout: .seconds(30))
+) { cloud in
+    show(cloud)
+}
+```
+
+The query ends as soon as every cache has answered, so a longer time costs nothing while
+they do. When one never answers, the subscription delivers nothing, live samples
+included, until the time is over: do not ask for more than the message needs. The option
+has no effect on wire DDS and RCL, and none on a volatile subscription.
 
 ## Cancelling
 

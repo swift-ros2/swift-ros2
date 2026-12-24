@@ -10,6 +10,30 @@ import XCTest
 /// The mock subscriber's handler stands in for the transport's receive thread: the test calls it
 /// with raw CDR payloads and observes what the subscription decodes and hands to the user.
 final class SubscriptionDeliveryTests: XCTestCase {
+    // MARK: - Options
+
+    func testTheHistoryTimeoutReachesTheQueryAndDefaultsToFiveSeconds() async throws {
+        let zenoh = RecordingZenohClient()
+        let context = try await ROS2Context(
+            transport: .zenoh(locator: "tcp/127.0.0.1:7447"), distro: .jazzy,
+            session: ZenohTransportSession(client: zenoh))
+        let node = try await context.createNode(
+            name: "node", options: ROS2NodeOptions(startParameterServices: false))
+        _ = try await node.createSubscription(
+            SeqMsg.self, topic: "map", qos: .latched, delivery: .stream,
+            options: SubscriptionOptions(historyTimeout: .seconds(30))
+        ) { _ in }
+        _ = try await node.createSubscription(SeqMsg.self, topic: "map", qos: .latched)
+        _ = try await node.createSubscription(SeqMsg.self, topic: "map", qos: .latched, delivery: .latestOnly) { _ in }
+        // A volatile subscription asks no cache.
+        _ = try await node.createSubscription(
+            SeqMsg.self, topic: "scan", qos: .sensorData, delivery: .stream,
+            options: SubscriptionOptions(historyTimeout: .seconds(30))
+        ) { _ in }
+        XCTAssertEqual(zenoh.historyTimeoutsMs, [30_000, 5_000, 5_000])
+        await context.shutdown()
+    }
+
     // MARK: - .latestOnly
 
     func testBurstWhileTheHandlerIsBlockedDeliversTheFirstAndTheNewestOnly() async throws {

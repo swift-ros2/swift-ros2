@@ -5,6 +5,10 @@ import SwiftROS2TestSupport
 import SwiftROS2Transport
 import XCTest
 
+#if canImport(SwiftROS2Zenoh)
+    import SwiftROS2Zenoh
+#endif
+
 /// Wire Zenoh matched-subscription check through a real router. Requires
 /// `ZENOH_ROUTER` (for example `tcp/192.168.1.85:7447`) pointing at an
 /// `rmw_zenohd` or `zenohd`. Skips otherwise. Run it against each distro's
@@ -149,6 +153,69 @@ final class ZenohMatchingIntegrationTests: XCTestCase {
         await subCtx.shutdown()
         await pubCtx.shutdown()
     }
+
+    /// A publisher's cache that never answers holds back what arrives live for
+    /// `SubscriptionOptions.historyTimeout`, not for the default 5 s.
+    func testASilentCacheHoldsLiveSamplesForTheHistoryTimeout() async throws {
+        #if canImport(SwiftROS2Zenoh)
+            guard let router = ProcessInfo.processInfo.environment["ZENOH_ROUTER"], !router.isEmpty else {
+                throw XCTSkip("Set ZENOH_ROUTER to run this test (for example tcp/192.168.1.85:7447)")
+            }
+            // A cache's key is its topic's with `/@adv/…` after it. This one keeps every query open.
+            let key = ZenohWireCodec(distro: .jazzy).makeEntityKeyExpr(
+                domainId: 74, name: "/silent/map",
+                ddsTypeName: TypeNameConverter.toDDSTypeName(StringMsg.typeInfo.typeName),
+                typeHash: StringMsg.typeInfo.typeHash)
+            let cache = ZenohClient()
+            try cache.open(locator: router)
+            defer { try? cache.close() }
+            let queries = HeldQueries()
+            let queryable = try cache.declareQueryable("\(key)/@adv/pub/silent/1/_") { queries.append($0) }
+
+            let pubCtx = try await ROS2Context(
+                transport: .zenoh(locator: router, domainId: 74, wireMode: .jazzy), distro: .jazzy)
+            let pubNode = try await pubCtx.createNode(name: "live_pub", namespace: "/silent")
+            let pub = try await pubNode.createPublisher(StringMsg.self, topic: "map", qos: .reliableSensor)
+            let subCtx = try await ROS2Context(
+                transport: .zenoh(locator: router, domainId: 74, wireMode: .jazzy), distro: .jazzy)
+            let subNode = try await subCtx.createNode(name: "late_sub", namespace: "/silent")
+            // Let the queryable reach the router before anyone asks.
+            try await Task.sleep(for: .milliseconds(500))
+
+            let received = ReceivedStrings()
+            let start = ContinuousClock.now
+            let sub = try await subNode.createSubscription(
+                StringMsg.self, topic: "map", qos: .latched, delivery: .stream,
+                options: SubscriptionOptions(historyTimeout: .milliseconds(1500))
+            ) { received.append($0.data) }
+            await waitUntil("the cache was asked") { queries.count == 1 }
+            await waitUntil("the publisher sees the subscription") { pub.hasMatchedSubscriptions }
+            try pub.publish(StringMsg(data: "live"))
+            await waitUntil("the live sample is let through") { !received.items.isEmpty }
+            let waited = ContinuousClock.now - start
+            XCTAssertGreaterThan(waited, .milliseconds(1400))
+            XCTAssertLessThan(waited, .seconds(4))
+            XCTAssertEqual(received.items, ["live"])
+
+            sub.cancel()
+            queries.release()
+            try? queryable.close()
+            await subCtx.shutdown()
+            await pubCtx.shutdown()
+        #else
+            throw XCTSkip("Needs wire Zenoh")
+        #endif
+    }
+}
+
+/// Keeps queries, because a query that is let go is answered: with nothing.
+private final class HeldQueries: @unchecked Sendable {
+    private let lock = NSLock()
+    private var queries: [any ZenohQueryHandle] = []
+
+    func append(_ query: any ZenohQueryHandle) { lock.withLock { queries.append(query) } }
+    func release() { lock.withLock { queries = [] } }
+    var count: Int { lock.withLock { queries.count } }
 }
 
 /// Thread-safe collector for strings received on a subscription callback.

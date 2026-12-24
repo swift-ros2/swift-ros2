@@ -3,6 +3,17 @@
 
 import Foundation
 
+/// Settings of a subscriber that are not QoS.
+package struct TransportSubscriberOptions: Sendable, Equatable {
+    /// How long a transient-local subscriber waits for the publishers' caches, on the
+    /// transport that asks them itself (wire Zenoh).
+    package var historyTimeout: Duration
+
+    package init(historyTimeout: Duration = .seconds(5)) {
+        self.historyTimeout = historyTimeout
+    }
+}
+
 /// Entity creation bound to a specific ROS 2 node. A separate `package`
 /// protocol: it does not alter the `TransportSession` surface.
 /// `RclTransportSession`, `ZenohTransportSession` and `DDSTransportSession`
@@ -41,6 +52,20 @@ package protocol NodeScopedSession: AnyObject, Sendable {
         qos: TransportQoS,
         nodeName: String?,
         nodeNamespace: String?,
+        handler: @escaping @Sendable (Data, UInt64) -> Void
+    ) throws -> any TransportSubscriber
+
+    /// Create a subscriber bound to a specific ROS 2 node, with `options`. Backends that have
+    /// no use for them ignore them; the default implementation forwards to
+    /// ``createSubscriber(topic:typeName:typeHash:qos:nodeName:nodeNamespace:handler:)``.
+    func createSubscriber(
+        topic: String,
+        typeName: String,
+        typeHash: String?,
+        qos: TransportQoS,
+        nodeName: String?,
+        nodeNamespace: String?,
+        options: TransportSubscriberOptions,
         handler: @escaping @Sendable (Data, UInt64) -> Void
     ) throws -> any TransportSubscriber
 
@@ -137,6 +162,21 @@ package protocol NodeScopedSession: AnyObject, Sendable {
 }
 
 extension NodeScopedSession {
+    package func createSubscriber(
+        topic: String,
+        typeName: String,
+        typeHash: String?,
+        qos: TransportQoS,
+        nodeName: String?,
+        nodeNamespace: String?,
+        options: TransportSubscriberOptions,
+        handler: @escaping @Sendable (Data, UInt64) -> Void
+    ) throws -> any TransportSubscriber {
+        try createSubscriber(
+            topic: topic, typeName: typeName, typeHash: typeHash, qos: qos, nodeName: nodeName,
+            nodeNamespace: nodeNamespace, handler: handler)
+    }
+
     package func createServiceServer(
         name: String,
         serviceTypeName: String,

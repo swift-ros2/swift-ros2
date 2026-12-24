@@ -18,6 +18,7 @@ final class RecordingZenohClient: ZenohClientProtocol, @unchecked Sendable {
     private var _livelinessTokens: [String] = []
     private var _queryables: [(keyExpr: String, handler: @Sendable (any ZenohQueryHandle) -> Void)] = []
     private var _gets: [(keyExpr: String, payload: Data?)] = []
+    private var _historyTimeoutsMs: [UInt32] = []
     private var _getReply: (@Sendable (_ keyExpr: String, _ payload: Data?) -> Data?)?
 
     private func locked<T>(_ body: () -> T) -> T {
@@ -32,6 +33,8 @@ final class RecordingZenohClient: ZenohClientProtocol, @unchecked Sendable {
     var livelinessTokens: [String] { locked { _livelinessTokens } }
     var queryableKeyExprs: [String] { locked { _queryables.map(\.keyExpr) } }
     var gets: [(keyExpr: String, payload: Data?)] { locked { _gets } }
+    /// The timeout of each query to the caches of a topic's publishers.
+    var historyTimeoutsMs: [UInt32] { locked { _historyTimeoutsMs } }
 
     /// Answers each `get`: the reply payload, or nil to finish without a reply.
     var getReply: (@Sendable (_ keyExpr: String, _ payload: Data?) -> Data?)? {
@@ -138,6 +141,7 @@ final class RecordingZenohClient: ZenohClientProtocol, @unchecked Sendable {
         handler: @escaping @Sendable (Result<ZenohSample, ZenohError>) -> Void,
         onFinish: @escaping @Sendable () -> Void
     ) throws {
+        locked { _historyTimeoutsMs.append(timeoutMs) }
         onFinish()
     }
 }

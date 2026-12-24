@@ -8,7 +8,8 @@ import XCTest
     /// command line of the same host says of those nodes.
     ///
     /// Requires the environment `Scripts/host-graph/check.sh` sets up, which starts the nodes of
-    /// `Scripts/graph-tokens/graph_node.py` and writes the command line's report. Skips otherwise:
+    /// `Scripts/graph-tokens/graph_node.py` and writes the command line's report. Skips otherwise.
+    /// It ends the nodes, so `HostSubscriptionTests` run before it:
     ///
     ///     Scripts/host-graph/check.sh rmw_zenoh_cpp swift test --filter HostGraphTests
     ///     Scripts/host-graph/check.sh rmw_cyclonedds_cpp swift test --filter HostGraphTests
