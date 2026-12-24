@@ -37,6 +37,10 @@ final class ZenohPublisherTokenTests: XCTestCase {
 
     // MARK: - Query
 
+    func testGraphLivelinessQueryIsTheOneRmwZenohSubscribesTo() {
+        XCTAssertEqual(ZenohWireCodec(distro: .jazzy).makeGraphLivelinessQuery(domainId: 123), "@ros2_lv/123/**")
+    }
+
     func testPublisherLivelinessQueryMatchesEveryMPTokenOfTheDomain() {
         XCTAssertEqual(
             ZenohWireCodec(distro: .jazzy).makePublisherLivelinessQuery(domainId: 123), "@ros2_lv/123/*/*/*/MP/**")

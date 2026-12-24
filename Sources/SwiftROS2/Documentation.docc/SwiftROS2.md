@@ -60,9 +60,11 @@ identical on both backends.
 - ``ROS2Subscription``
 - ``SubscriptionDelivery``
 
-### Topic graph
+### Graph
 
 - <doc:TopicGraph>
+- ``ROS2Graph``
+- ``ServiceInfo``
 - ``TopicInfo``
 - ``EndpointQoS``
 

@@ -106,6 +106,18 @@ public enum TypeNameConverter {
         return "\(parts[0])/\(parts[1])/\(parts[3].dropLast())"
     }
 
+    /// Convert the DDS type name of a service's response to the ROS service type name: the
+    /// inverse of ``toDDSServiceResponseTypeName(_:)``.
+    ///
+    /// "std_srvs::srv::dds_::Trigger_Response_" -> "std_srvs/srv/Trigger"
+    ///
+    /// A name of any other shape is kept as ``toROSTypeName(_:)`` keeps it.
+    package static func toROSServiceTypeName(ddsResponseTypeName: String) -> String {
+        let suffix = "_Response_"
+        guard ddsResponseTypeName.hasSuffix(suffix) else { return toROSTypeName(ddsResponseTypeName) }
+        return toROSTypeName(ddsResponseTypeName.dropLast(suffix.count) + "_")
+    }
+
     /// `pkg/kind/Name` → `pkg::kind::dds_::Name<suffix>_`. A name that is not three
     /// `/`-separated segments has its `/` turned into `::` and gets `<suffix>_`.
     private static func ddsName(_ rosName: String, suffix: String) -> String {

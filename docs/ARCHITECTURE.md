@@ -170,19 +170,30 @@ seam, so both delivery modes behave the same on every transport:
   the closed flag before each handler call, so at most one call that already
   passed the check runs after `cancel()` returns.
 
-## Topic graph
+## Graph
 
-`ROS2Context.topicGraph()` (`Sources/SwiftROS2/TopicGraph.swift`) downcasts its
-session to the `package` protocol `TopicGraphSession`
+`ROS2Context.graph()` (`Sources/SwiftROS2/Graph.swift`) and `topicGraph()`
+(`TopicGraph.swift`) downcast their session to the `package` protocol `TopicGraphSession`
 (`Sources/SwiftROS2Transport/TopicGraphSession.swift`), as `ROS2Node` does for
-`NodeScopedSession`, and throws `TransportError.unsupportedFeature("topic graph")`
-when the cast fails. A session returns a flat list of `GraphPublisherEndpoint`
-values (ROS topic name, ROS type, reliability, durability, node name and
-namespace); the umbrella groups them by name and type, maps the QoS to the
+`NodeScopedSession`, and throw `TransportError.unsupportedFeature` when the cast
+fails. A session returns flat lists: `GraphPublisherEndpoint` values (ROS topic
+name, ROS type, reliability, durability, node name and namespace) and
+`GraphServiceServer` values (ROS service name, ROS type, node name and
+namespace), both in one `GraphSnapshot` for `graph()`; the umbrella groups them by name and type, maps the QoS to the
 public enums and sorts, once for every transport. Each transport maps a QoS
 value it cannot read as RELIABLE or TRANSIENT_LOCAL to best effort or volatile,
-and keeps a publisher it cannot attribute with `_NODE_NAME_UNKNOWN_` /
+and keeps an endpoint it cannot attribute with `_NODE_NAME_UNKNOWN_` /
 `_NODE_NAMESPACE_UNKNOWN_`.
+
+`ROS2Graph` grows by new lists and by computed views of the lists it has; the
+fields and initializers of a released version stay, and hidden names stay in the
+lists. An action list, for example, is a view: rcl_action derives an action's
+servers from the publishers of its `_action/feedback` topic.
+
+The names and types are checked beside real ROS 2 nodes: `Scripts/host-graph/check.sh`
+runs the nodes of `Scripts/graph-tokens/graph_node.py`, writes down what the
+`ros2` command line says of them, and `HostGraphTests` compares it with `graph()`
+(CI: over all three RMWs of a Jazzy host, and on Linux RCL).
 
 - **Wire Zenoh** (`ZenohTransportSession+Graph.swift`,
   `Internal/ZenohGraphQueries.swift`). One liveliness query per call on
@@ -190,8 +201,12 @@ and keeps a publisher it cannot attribute with `_NODE_NAME_UNKNOWN_` /
   session's own `MP` tokens (kept while their handles live) and parsed by
   `ZenohWireCodec.parsePublisherToken(_:)`, which demangles the names and turns
   the DDS type name into the ROS one (`TypeNameConverter.toROSTypeName`).
+  `graph()` asks for `@ros2_lv/<domain>/**` instead, the tokens of every kind in
+  one answer, and takes the publishers from `MP` and the servers from `SS`. The
+  two have a `ZenohGraphQueries` each, so that a call never joins a query that
+  asked for less.
   zenoh-pico ignores a liveliness query's timeout, so `ZenohGraphQueries`
-  enforces its own limits under one lock. Concurrent calls join the newest
+  enforces its own limits under one lock. Concurrent calls of the same kind join the newest
   query, and a call gives up after 1.5 s (`.sessionUnhealthy`, never a partial
   list). A query past its deadline that still has no final makes new calls
   fail at once until it is 10 s old; then it is abandoned and the next call
@@ -206,7 +221,8 @@ and keeps a publisher it cannot attribute with `_NODE_NAME_UNKNOWN_` /
   `DCPSPublication` and `DCPSParticipant` topics on the session's participant;
   each call reads their alive instances with loaned samples (and takes the
   disposed ones) on the session's serial queue `swift-ros2.graph.dds`. Only `rt/`
-  topics are listed. Writers are attributed to nodes through the
+  topics are listed as topics; `graph()` reads a service server from the writer of
+  its reply topic (`rr/…Reply`), in the same read. Writers are attributed to nodes through the
   `ros_discovery_info` records the session reads from `open()`
   (`DDSDiscoveryInfoCache`, 16- and 24-byte gids, pruned to the participants
   still present), and the writers of this process's wire DDS sessions directly
@@ -219,7 +235,9 @@ and keeps a publisher it cannot attribute with `_NODE_NAME_UNKNOWN_` /
   before the context. rcl's graph calls are not thread-safe, so every snapshot
   runs under one lock on the session's serial queue `swift-ros2.graph.rcl`. rmw
   returns ROS names and types; only RELIABLE and TRANSIENT_LOCAL map to reliable
-  and transient-local.
+  and transient-local. `graph()` also runs `crcl_graph_service_servers`:
+  `rcl_get_service_names_and_types_by_node` for every node of
+  `rcl_get_node_names`, because rcl has no call that lists a service's servers.
 
 None of the three reads blocks a thread of the Swift concurrency cooperative
 pool: the wire Zenoh call suspends on a continuation that the query's callbacks

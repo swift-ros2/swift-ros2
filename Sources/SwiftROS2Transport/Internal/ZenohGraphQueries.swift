@@ -1,6 +1,6 @@
 // ZenohGraphQueries.swift
-// The wire Zenoh topic graph's liveliness queries: one in flight, a deadline, and a
-// budget for queries the router never finishes.
+// The wire Zenoh graph's liveliness queries: one in flight, a deadline, and a budget for
+// queries the router never finishes.
 
 import Foundation
 
@@ -24,7 +24,8 @@ package struct ZenohGraphLimits: Sendable, Equatable {
         deadline: .milliseconds(1500), abandonAfter: .seconds(10), stallCap: 3)
 }
 
-/// Runs the liveliness queries of a wire Zenoh session's topic graph.
+/// Runs the liveliness queries of a wire Zenoh session's graph, all on one key
+/// expression: a call joins the query in flight without comparing keys.
 ///
 /// zenoh-pico ignores a liveliness query's timeout: a query stays pending until the
 /// router sends its final or the session is torn down. So:
@@ -143,7 +144,7 @@ final class ZenohGraphQueries: @unchecked Sendable {
 
     private func admitLocked(_ continuation: CheckedContinuation<[String], Error>) -> Admission {
         if stalled {
-            return .fail(.sessionUnhealthy("the session's topic graph queries have stalled"))
+            return .fail(.sessionUnhealthy("the session's graph queries have stalled"))
         }
         let now = ContinuousClock.now
         if let query = newest, pending[query.id] != nil {
@@ -152,13 +153,13 @@ final class ZenohGraphQueries: @unchecked Sendable {
                 return .joined
             }
             if now - query.startedAt < limitsValue.abandonAfter {
-                return .fail(.sessionUnhealthy("the previous topic graph query is still pending"))
+                return .fail(.sessionUnhealthy("the previous graph query is still pending"))
             }
             query.abandoned = true
             newest = nil
             if pending.values.filter(\.abandoned).count >= limitsValue.stallCap {
                 stalled = true
-                return .fail(.sessionUnhealthy("the session's topic graph queries have stalled"))
+                return .fail(.sessionUnhealthy("the session's graph queries have stalled"))
             }
         }
         nextId &+= 1
@@ -183,7 +184,7 @@ final class ZenohGraphQueries: @unchecked Sendable {
         } catch {
             _ = call.end()
             let reason = (error as? LocalizedError)?.errorDescription ?? "\(error)"
-            fail(id, .sessionUnhealthy("topic graph query failed: \(reason)"))
+            fail(id, .sessionUnhealthy("graph query failed: \(reason)"))
         }
     }
 
@@ -215,7 +216,7 @@ final class ZenohGraphQueries: @unchecked Sendable {
             lock.unlock()
             return
         }
-        let error = TransportError.sessionUnhealthy("the router did not answer the topic graph query in time")
+        let error = TransportError.sessionUnhealthy("the router did not answer the graph query in time")
         let waiters = resolveLocked(query, .failure(error))
         lock.unlock()
         for waiter in waiters {
@@ -271,10 +272,10 @@ private final class InCall: @unchecked Sendable {
     }
 }
 
-/// The publisher (`MP`) tokens a wire Zenoh session has declared and not yet
-/// undeclared. The topic graph merges them into the router's answer, because whether
-/// the router echoes a session's own tokens back is not established.
-final class ZenohOwnPublisherTokens: @unchecked Sendable {
+/// The publisher (`MP`) and service server (`SS`) tokens a wire Zenoh session has
+/// declared and not yet undeclared. The graph merges them into the router's answer,
+/// because whether the router echoes a session's own tokens back is not established.
+final class ZenohOwnTokens: @unchecked Sendable {
     private let lock = NSLock()
     private var tokens: Set<String> = []
 
@@ -302,21 +303,22 @@ final class ZenohOwnPublisherTokens: @unchecked Sendable {
         return tokens
     }
 
-    /// Whether `token` announces a publisher: its entity kind (index 5) is `MP`.
-    static func isPublisherToken(_ token: String) -> Bool {
+    /// Whether the graph lists the entity `token` announces: its kind (index 5) is `MP`
+    /// or `SS`.
+    static func isListed(_ token: String) -> Bool {
         let parts = token.split(separator: "/", maxSplits: 6, omittingEmptySubsequences: false)
-        return parts.count > 5 && parts[0] == "@ros2_lv" && parts[5] == "MP"
+        return parts.count > 5 && parts[0] == "@ros2_lv" && (parts[5] == "MP" || parts[5] == "SS")
     }
 }
 
-/// A publisher token whose `close()` takes it out of the session's own-token set
+/// A token of the graph whose `close()` takes it out of the session's own-token set
 /// before it undeclares it.
 final class ZenohTrackedLivelinessToken: ZenohLivelinessTokenHandle, @unchecked Sendable {
     private let inner: any ZenohLivelinessTokenHandle
     private let keyExpr: String
-    private let owner: ZenohOwnPublisherTokens
+    private let owner: ZenohOwnTokens
 
-    init(_ inner: any ZenohLivelinessTokenHandle, keyExpr: String, owner: ZenohOwnPublisherTokens) {
+    init(_ inner: any ZenohLivelinessTokenHandle, keyExpr: String, owner: ZenohOwnTokens) {
         self.inner = inner
         self.keyExpr = keyExpr
         self.owner = owner

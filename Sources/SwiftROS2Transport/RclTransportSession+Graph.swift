@@ -1,5 +1,5 @@
 // RclTransportSession+Graph.swift
-// The topic graph of an RCL session: the publishers in rmw's graph cache.
+// The graph of an RCL session: what rmw's graph cache holds.
 
 import Foundation
 
@@ -22,15 +22,36 @@ extension RclTransportSession: TopicGraphSession {
     ///   rcl cannot read the graph; ``TransportError/unsupportedFeature(_:)`` when the
     ///   client has no graph support.
     package func publisherEndpoints() async throws -> [GraphPublisherEndpoint] {
+        try await readGraph { client, node in
+            try client.graphPublishers(node: node).map(GraphPublisherEndpoint.init(rclRecord:))
+        }
+    }
+
+    /// Every publisher and service server in rmw's graph cache, read one after the other
+    /// in one turn of the graph queue. Otherwise as ``publisherEndpoints()``.
+    package func graphSnapshot() async throws -> GraphSnapshot {
+        try await readGraph { client, node in
+            GraphSnapshot(
+                publishers: try client.graphPublishers(node: node).map(GraphPublisherEndpoint.init(rclRecord:)),
+                serviceServers: try client.graphServiceServers(node: node))
+        }
+    }
+
+    /// Runs `read` with the graph node on `graphQueue`, creating the node on the first call.
+    private func readGraph<Value: Sendable>(
+        _ read: @escaping @Sendable (any RclClientProtocol, any RclNodeHandle) throws -> Value
+    ) async throws -> Value {
         try await withCheckedThrowingContinuation { continuation in
             graphQueue.async {
-                continuation.resume(with: Result { try self.snapshotPublishers() })
+                continuation.resume(with: Result { try self.withGraphNode(read) })
             }
         }
     }
 
-    /// One snapshot. Runs on `graphQueue`.
-    private func snapshotPublishers() throws -> [GraphPublisherEndpoint] {
+    /// One read under the graph lock. Runs on `graphQueue`.
+    private func withGraphNode<Value>(
+        _ read: (any RclClientProtocol, any RclNodeHandle) throws -> Value
+    ) throws -> Value {
         graphLock.lock()
         defer { graphLock.unlock() }
         guard isConnected else { throw TransportError.notConnected }
@@ -47,15 +68,13 @@ extension RclTransportSession: TopicGraphSession {
             }
             graphNode = node
         }
-        let records: [RclGraphPublisherRecord]
         do {
-            records = try client.graphPublishers(node: node)
+            return try read(client, node)
         } catch let error as TransportError {
             throw error
         } catch {
             throw TransportError.sessionUnhealthy("rcl graph query failed: \(error)")
         }
-        return records.map(GraphPublisherEndpoint.init(rclRecord:))
     }
 }
 

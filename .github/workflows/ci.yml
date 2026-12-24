@@ -328,6 +328,60 @@ jobs:
           export PKG_CONFIG_PATH="/opt/ros/${{ matrix.ros_distro }}/lib/${{ matrix.arch }}-linux-gnu/pkgconfig:${PKG_CONFIG_PATH:-}"
           bash Scripts/swiftpm-retry.sh swift test --filter 'ZenohLostRouterIntegrationTests|ZenohGraphStallIntegrationTests'
 
+  # ROS2Context.graph() beside nodes of a real ROS 2 installation: what it lists must be what the
+  # `ros2` command line of that installation says, over every RMW a host can run. The other jobs
+  # only see the graph of swift-ros2's own endpoints.
+  host-graph:
+    name: Graph against real ROS 2 (jazzy, all RMWs)
+    needs: [lint-swift-format]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+      - name: Install ROS 2 jazzy (rclpy, ros2cli and three RMWs)
+        run: |
+          set -euo pipefail
+          # Retry package downloads: the Ubuntu and ROS mirrors fail now and then.
+          echo 'Acquire::Retries "5";' | sudo tee /etc/apt/apt.conf.d/80-retries > /dev/null
+          sudo mkdir -p /usr/share/keyrings
+          curl -fsSL --retry 5 --retry-all-errors --retry-delay 5 --connect-timeout 30 \
+            https://raw.githubusercontent.com/ros/rosdistro/master/ros.key \
+            | sudo tee /usr/share/keyrings/ros-archive-keyring.gpg > /dev/null
+          echo "deb [arch=$(dpkg --print-architecture) signed-by=/usr/share/keyrings/ros-archive-keyring.gpg] http://packages.ros.org/ros2/ubuntu $(lsb_release -cs) main" \
+            | sudo tee /etc/apt/sources.list.d/ros2.list > /dev/null
+          sudo apt-get update
+          sudo apt-get install -y cmake pkg-config ros-jazzy-rclpy \
+            ros-jazzy-ros2node ros-jazzy-ros2topic ros-jazzy-ros2service ros-jazzy-ros2action ros-jazzy-ros2pkg \
+            ros-jazzy-rmw-zenoh-cpp ros-jazzy-rmw-cyclonedds-cpp ros-jazzy-rmw-fastrtps-cpp \
+            ros-jazzy-std-msgs ros-jazzy-std-srvs ros-jazzy-sensor-msgs ros-jazzy-nav-msgs ros-jazzy-tf2-msgs
+      - name: Install Swift 6.4.2
+        uses: ./.github/actions/install-swift-linux
+        with:
+          version: "6.4.2"
+          ubuntu-version: "24.04"
+      - name: Build
+        run: |
+          source /opt/ros/jazzy/setup.bash
+          export PKG_CONFIG_PATH="/opt/ros/jazzy/lib/x86_64-linux-gnu/pkgconfig:${PKG_CONFIG_PATH:-}"
+          bash Scripts/swiftpm-retry.sh swift build --build-tests
+      # XCTest reports a skipped test as a success, so each run also has to have passed the test.
+      - name: Compare the graphs
+        run: |
+          source /opt/ros/jazzy/setup.bash
+          export PKG_CONFIG_PATH="/opt/ros/jazzy/lib/x86_64-linux-gnu/pkgconfig:${PKG_CONFIG_PATH:-}"
+          failed=0
+          for rmw in rmw_zenoh_cpp rmw_cyclonedds_cpp rmw_fastrtps_cpp; do
+            echo "::group::$rmw"
+            timeout -k 10 300 Scripts/host-graph/check.sh "$rmw" \
+              swift test --skip-build --filter HostGraphTests 2>&1 | tee "$RUNNER_TEMP/$rmw.log" || true
+            echo "::endgroup::"
+            grep -q "testTheGraphIsWhatTheCommandLineSays' passed" "$RUNNER_TEMP/$rmw.log" \
+              || { echo "::error::ROS2Context.graph() differs from the ros2 command line over $rmw"; failed=1; }
+          done
+          exit $failed
+
   # A Linux host without CycloneDDS, like the Swift Package Index builders: the
   # manifest finds no CycloneDDS.pc and builds the Zenoh-only graph instead of
   # failing on `dds/dds.h`. The official image carries no CycloneDDS.

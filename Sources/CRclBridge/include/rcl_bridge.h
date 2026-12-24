@@ -348,6 +348,23 @@ typedef void (*crcl_graph_publisher_callback_t)(
 /// called for some publishers (call crcl_last_error()).
 int crcl_graph_snapshot(crcl_node_t *node, crcl_graph_publisher_callback_t cb, void *ctx);
 
+/// Invoked by crcl_graph_service_servers once per service, type and node, on the
+/// calling thread. `service_name` is the absolute ROS name and `service_type` the ROS
+/// type name (`std_srvs/srv/Trigger`). The strings are valid only for the duration of
+/// the call — copy them.
+typedef void (*crcl_graph_service_server_callback_t)(
+    void *ctx, const char *service_name, const char *service_type,
+    const char *node_name, const char *node_namespace);
+
+/// Report every service server in `node`'s graph: rcl_get_node_names, then
+/// rcl_get_service_names_and_types_by_node for each node. Two nodes of one name and
+/// namespace are asked for once: rcl cannot tell them apart. A node that leaves
+/// between the two calls is left out. A server rmw cannot attribute to a node is not
+/// reported. Reads rmw's local graph cache, under the rules and with the return value
+/// of crcl_graph_snapshot.
+int crcl_graph_service_servers(
+    crcl_node_t *node, crcl_graph_service_server_callback_t cb, void *ctx);
+
 /// Last error from the rcutils error stack; "" if none.
 const char *crcl_last_error(void);
 

@@ -63,6 +63,19 @@ package struct ZenohEntityToken: Sendable, Equatable {
         self.nodeNamespace = nodeNamespace
         self.endpoint = endpoint
     }
+
+    /// The publisher this token announces, or `nil` when it is of another kind.
+    package var publisher: ZenohPublisherTokenInfo? {
+        guard kind == .publisher, let endpoint else { return nil }
+        return ZenohPublisherTokenInfo(
+            topicName: endpoint.name,
+            typeName: endpoint.typeName,
+            reliability: endpoint.reliability,
+            durability: endpoint.durability,
+            nodeName: nodeName,
+            nodeNamespace: nodeNamespace
+        )
+    }
 }
 
 /// One publisher announced by an `MP` liveliness token, as ``ZenohWireCodec/parsePublisherToken(_:)``
@@ -103,6 +116,12 @@ extension ZenohWireCodec {
     /// of the domain, on any session, node, topic, type, hash and QoS.
     package func makePublisherLivelinessQuery(domainId: Int) -> String {
         "@ros2_lv/\(domainId)/*/*/*/MP/**"
+    }
+
+    /// The key expression a liveliness query uses to find every token of the domain: the
+    /// one rmw_zenoh_cpp subscribes to for its own graph.
+    package func makeGraphLivelinessQuery(domainId: Int) -> String {
+        "@ros2_lv/\(domainId)/**"
     }
 
     /// Read any liveliness token of rmw_zenoh_cpp, the layouts ``makeNodeLivelinessToken(domainId:sessionId:nodeId:nodeNamespace:nodeName:)``
@@ -148,16 +167,7 @@ extension ZenohWireCodec {
     /// Read a publisher's liveliness token (`MP`), or `nil` for any other token and for
     /// one that ``parseEntityToken(_:)`` cannot read.
     package static func parsePublisherToken(_ token: String) -> ZenohPublisherTokenInfo? {
-        guard let entity = parseEntityToken(token), entity.kind == .publisher, let endpoint = entity.endpoint
-        else { return nil }
-        return ZenohPublisherTokenInfo(
-            topicName: endpoint.name,
-            typeName: endpoint.typeName,
-            reliability: endpoint.reliability,
-            durability: endpoint.durability,
-            nodeName: entity.nodeName,
-            nodeNamespace: entity.nodeNamespace
-        )
+        parseEntityToken(token)?.publisher
     }
 
     /// Components 9 and on of the token of an entity that is not a node.

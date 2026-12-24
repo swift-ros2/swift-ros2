@@ -71,6 +71,18 @@ public struct DDSWireCodec: Sendable {
         )
     }
 
+    /// The absolute name of the service whose replies go to the DDS topic `replyTopic`,
+    /// or `nil` when it is not `rr/<service>Reply`: the inverse of
+    /// ``serviceTopicNames(serviceName:serviceTypeName:)``.
+    package static func serviceName(replyTopic: String) -> String? {
+        let prefix = "rr/"
+        let suffix = "Reply"
+        guard replyTopic.hasPrefix(prefix), replyTopic.hasSuffix(suffix),
+            replyTopic.count > prefix.count + suffix.count
+        else { return nil }
+        return "/" + replyTopic.dropFirst(prefix.count).dropLast(suffix.count)
+    }
+
     /// Names emitted for a DDS action: 6 rq/rr topics + 2 rt topics + their DDS type names.
     public struct ActionTopicNames: Sendable, Equatable {
         public let sendGoalRequestTopic: String

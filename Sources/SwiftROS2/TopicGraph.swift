@@ -78,6 +78,8 @@ extension ROS2Context {
     /// carry `_NODE_NAME_UNKNOWN_` until its node's `ros_discovery_info` record arrives.
     /// Poll; do not read an early empty or partial result as "nothing is published".
     ///
+    /// ``graph()`` lists the same topics together with the domain's services.
+    ///
     /// The call does not observe task cancellation: on wire Zenoh it returns or throws
     /// within the 1.5 s wait, and on wire DDS and RCL the cache read is short. The DDS and
     /// RCL reads run on a serial dispatch queue owned by the session, never on the Swift

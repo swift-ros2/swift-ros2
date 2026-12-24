@@ -6,9 +6,9 @@ import SwiftROS2TestSupport
 import XCTest
 
 #if SWIFT_ROS2_HAS_DDS
-    /// `ROS2Context.topicGraph()` over wire DDS on the loopback: a second context in the
-    /// process sees the first context's publishers through CycloneDDS discovery, with
-    /// their QoS, node and ROS type, and a late transient-local subscriber gets the latched
+    /// `ROS2Context.graph()` and `topicGraph()` over wire DDS on the loopback: a second context
+    /// in the process sees the first context's publishers through CycloneDDS discovery, with
+    /// their QoS, node and ROS type, and its service server, and a late transient-local subscriber gets the latched
     /// sample.
     ///
     /// Runs on domain 78, which no other test uses (and below 101, for the Windows runner).
@@ -18,7 +18,7 @@ import XCTest
     final class DDSTopicGraphIntegrationTests: XCTestCase {
         private static let domainId = 78
 
-        func testSecondContextSeesPublishersWithQoSNodeAndType() async throws {
+        func testSecondContextSeesPublishersAndServersWithNodeAndType() async throws {
             let transport = TransportConfig.ddsMulticast(domainId: Self.domainId)
             let pubCtx = try await ROS2Context(transport: transport, distro: .jazzy)
             let observerCtx = try await ROS2Context(transport: transport, distro: .jazzy)
@@ -30,6 +30,11 @@ import XCTest
             let reliable = try await node.createPublisher(
                 StringMsg.self, topic: "chatter_reliable", qos: .reliableSensor)
             let bestEffort = try await node.createPublisher(StringMsg.self, topic: "chatter_be")
+            let reset = try await node.createService(TriggerSrv.self, name: "reset") { _ in
+                TriggerSrv.Response(success: true, message: "")
+            }
+            // A client is no server: its service is not listed.
+            let client = try await node.createClient(TriggerSrv.self, name: "elsewhere")
 
             func publisher(
                 _ reliability: QoSProfile.Reliability, _ durability: QoSProfile.Durability
@@ -49,23 +54,33 @@ import XCTest
                     name: "/dds_graph/chatter_reliable", typeName: type, publishers: publisher(.reliable, .volatile)),
             ]
 
-            // Discovery is asynchronous, even inside one process: poll.
-            var seen: [TopicInfo] = []
-            await waitUntil("the observer's graph lists the publishers", interval: .milliseconds(100)) {
-                seen = Self.ours((try? await observerCtx.topicGraph()) ?? [])
-                return seen == expected
-            }
-            XCTAssertEqual(seen, expected)
+            let expectedGraph = ROS2Graph(
+                topics: expected,
+                services: [
+                    ServiceInfo(
+                        name: "/dds_graph/reset", typeName: TriggerSrv.typeInfo.serviceName,
+                        servers: [.init(nodeName: "talker", nodeNamespace: "/dds_graph")])
+                ])
 
-            // The publishing context lists its own publishers too.
+            // Discovery is asynchronous, even inside one process: poll.
+            var seen = ROS2Graph(topics: [], services: [])
+            await waitUntil("the observer's graph lists the endpoints", interval: .milliseconds(100)) {
+                seen = Self.ours((try? await observerCtx.graph()) ?? seen)
+                return seen == expectedGraph
+            }
+            XCTAssertEqual(seen, expectedGraph)
+
+            // The publishing context lists its own publishers and servers too.
             let own = Self.ours(try await pubCtx.topicGraph())
             XCTAssertEqual(own, expected)
+            let ownGraph = Self.ours(try await pubCtx.graph())
+            XCTAssertEqual(ownGraph, expectedGraph)
 
-            // A shut-down context's publishers leave the graph; its own call fails.
-            withExtendedLifetime((latched, reliable, bestEffort)) {}
+            // A shut-down context's endpoints leave the graph; its own call fails.
+            withExtendedLifetime((latched, reliable, bestEffort, reset, client)) {}
             await pubCtx.shutdown()
-            await waitUntil("the publishers leave the graph", interval: .milliseconds(100)) {
-                Self.ours((try? await observerCtx.topicGraph()) ?? expected).isEmpty
+            await waitUntil("the endpoints leave the graph", interval: .milliseconds(100)) {
+                Self.ours((try? await observerCtx.graph()) ?? expectedGraph) == ROS2Graph(topics: [], services: [])
             }
             do {
                 _ = try await pubCtx.topicGraph()
@@ -165,6 +180,11 @@ import XCTest
         /// LAN could still publish on it.
         private static func ours(_ graph: [TopicInfo]) -> [TopicInfo] {
             graph.filter { $0.name.hasPrefix("/dds_graph/") }
+        }
+
+        private static func ours(_ graph: ROS2Graph) -> ROS2Graph {
+            ROS2Graph(
+                topics: ours(graph.topics), services: graph.services.filter { $0.name.hasPrefix("/dds_graph/") })
         }
 
         /// On Linux RCL builds `.dds` resolves to rcl, whose graph ships separately.

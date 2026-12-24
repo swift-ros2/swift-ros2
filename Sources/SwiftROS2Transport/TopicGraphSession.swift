@@ -1,5 +1,5 @@
 // TopicGraphSession.swift
-// The seam the umbrella's topic graph reads publishers through.
+// The seam the umbrella's graph calls read a session through.
 
 import Foundation
 
@@ -42,9 +42,40 @@ package struct GraphPublisherEndpoint: Sendable, Equatable, Hashable {
     }
 }
 
-/// A session that can list the publishers of its ROS domain. A separate `package`
-/// protocol, like ``NodeScopedSession``: `ROS2Context.topicGraph()` downcasts its
-/// session and reports the topic graph as unsupported when the cast fails.
+/// One service server of the ROS graph as a transport sees it. The names follow the
+/// rules of ``GraphPublisherEndpoint``.
+package struct GraphServiceServer: Sendable, Equatable, Hashable {
+    /// The absolute ROS service name, for example `/kachaka/dock`.
+    package let serviceName: String
+    /// The ROS type name, for example `std_srvs/srv/Trigger`.
+    package let typeName: String
+    package let nodeName: String
+    /// The absolute namespace of the node, `/` for the root namespace.
+    package let nodeNamespace: String
+
+    package init(serviceName: String, typeName: String, nodeName: String, nodeNamespace: String) {
+        self.serviceName = serviceName
+        self.typeName = typeName
+        self.nodeName = nodeName
+        self.nodeNamespace = nodeNamespace
+    }
+}
+
+/// The endpoints of a ROS domain a session saw at one time, in any order. Grouping and
+/// sorting are the caller's.
+package struct GraphSnapshot: Sendable, Equatable {
+    package let publishers: [GraphPublisherEndpoint]
+    package let serviceServers: [GraphServiceServer]
+
+    package init(publishers: [GraphPublisherEndpoint] = [], serviceServers: [GraphServiceServer] = []) {
+        self.publishers = publishers
+        self.serviceServers = serviceServers
+    }
+}
+
+/// A session that can read the graph of its ROS domain. A separate `package`
+/// protocol, like ``NodeScopedSession``: `ROS2Context.graph()` and `topicGraph()`
+/// downcast their session and report the graph as unsupported when the cast fails.
 ///
 /// The wire Zenoh, wire DDS and RCL sessions conform.
 package protocol TopicGraphSession: TransportSession {
@@ -54,4 +85,10 @@ package protocol TopicGraphSession: TransportSession {
     /// - Throws: ``TransportError/notConnected`` when the session is closed or lost,
     ///   ``TransportError/sessionUnhealthy(_:)`` when the graph cannot be read right now.
     func publisherEndpoints() async throws -> [GraphPublisherEndpoint]
+
+    /// Every publisher and service server of the domain the session can see, including
+    /// the session's own, read at one time.
+    ///
+    /// Its publishers are those of ``publisherEndpoints()``, and it throws the same errors.
+    func graphSnapshot() async throws -> GraphSnapshot
 }

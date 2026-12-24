@@ -1,6 +1,6 @@
 // DDSTransportSession+Graph.swift
-// The topic graph of a wire DDS session: the writers CycloneDDS discovery lists,
-// attributed to nodes through `ros_discovery_info`.
+// The graph of a wire DDS session: the writers CycloneDDS discovery lists, attributed to
+// nodes through `ros_discovery_info`. A service server is the writer of its replies.
 //
 // DDS discovery knows participants and endpoints, not nodes. Each ROS participant
 // publishes its nodes and their writer gids on `ros_discovery_info`; the session
@@ -12,7 +12,7 @@
 import Foundation
 import SwiftROS2Wire
 
-// MARK: - Topic graph
+// MARK: - Graph
 
 extension DDSTransportSession: TopicGraphSession {
     /// Every publisher of the domain, read from the builtin `DCPSPublication` topic.
@@ -25,15 +25,22 @@ extension DDSTransportSession: TopicGraphSession {
     /// - Throws: ``TransportError/notConnected`` when the session is closed;
     ///   ``TransportError/sessionUnhealthy(_:)`` when the discovery readers cannot be read.
     package func publisherEndpoints() async throws -> [GraphPublisherEndpoint] {
+        try await graphSnapshot().publishers
+    }
+
+    /// Every publisher and service server of the domain, from one read of
+    /// `DCPSPublication`: the `rt/` writers, and the `rr/…Reply` writers as the servers.
+    /// Otherwise as ``publisherEndpoints()``.
+    package func graphSnapshot() async throws -> GraphSnapshot {
         try await withCheckedThrowingContinuation { continuation in
             graphQueue.async {
-                continuation.resume(with: Result { try self.readPublisherEndpoints() })
+                continuation.resume(with: Result { try self.readGraph() })
             }
         }
     }
 
     /// One graph read. Runs on `graphQueue`.
-    private func readPublisherEndpoints() throws -> [GraphPublisherEndpoint] {
+    private func readGraph() throws -> GraphSnapshot {
         lock.lock()
         let open = isOpen
         lock.unlock()
@@ -59,12 +66,14 @@ extension DDSTransportSession: TopicGraphSession {
         // writer's own record is still on its way.
         let recorded = discoveryInfo.writerNodes(keepingParticipants: present, prunedThrough: receivedBeforeSnapshot)
         let nodes = recorded.merging(DDSInProcessNodeRegistry.shared.writerNodes()) { _, local in local }
-        return Self.graphEndpoints(snapshot.publications, writerNodes: nodes)
+        return GraphSnapshot(
+            publishers: Self.graphPublishers(snapshot.publications, writerNodes: nodes),
+            serviceServers: Self.graphServiceServers(snapshot.publications, writerNodes: nodes))
     }
 
     /// The `rt/` writers of `publications` as graph endpoints, attributed through
     /// `writerNodes` (keyed by the writer's 16-byte GUID).
-    static func graphEndpoints(
+    static func graphPublishers(
         _ publications: [DDSDiscoveredPublication], writerNodes: [[UInt8]: DDSNodeName]
     ) -> [GraphPublisherEndpoint] {
         publications.compactMap { publication in
@@ -75,6 +84,23 @@ extension DDSTransportSession: TopicGraphSession {
                 typeName: TypeNameConverter.toROSTypeName(publication.typeName),
                 reliability: publication.reliability == .reliable ? .reliable : .bestEffort,
                 durability: publication.durability.isTransientLocalOrStronger ? .transientLocal : .volatile,
+                nodeName: node?.name ?? GraphPublisherEndpoint.unknownNodeName,
+                nodeNamespace: node?.namespace ?? GraphPublisherEndpoint.unknownNodeNamespace)
+        }
+    }
+
+    /// The `rr/<service>Reply` writers of `publications` as service servers, attributed as
+    /// ``graphPublishers(_:writerNodes:)`` does. A client has only a reader there, so a
+    /// service nobody serves is not listed.
+    static func graphServiceServers(
+        _ publications: [DDSDiscoveredPublication], writerNodes: [[UInt8]: DDSNodeName]
+    ) -> [GraphServiceServer] {
+        publications.compactMap { publication in
+            guard let name = DDSWireCodec.serviceName(replyTopic: publication.topicName) else { return nil }
+            let node = writerNodes[DDSGUID.prefix(publication.endpointGUID)]
+            return GraphServiceServer(
+                serviceName: name,
+                typeName: TypeNameConverter.toROSServiceTypeName(ddsResponseTypeName: publication.typeName),
                 nodeName: node?.name ?? GraphPublisherEndpoint.unknownNodeName,
                 nodeNamespace: node?.namespace ?? GraphPublisherEndpoint.unknownNodeNamespace)
         }

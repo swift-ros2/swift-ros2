@@ -1,6 +1,7 @@
 //
 // rcl_graph.c
-// The publishers of the ROS graph as rcl sees them, for ROS2Context.topicGraph().
+// The publishers and service servers of the ROS graph as rcl sees them, for
+// ROS2Context.topicGraph() and ROS2Context.graph().
 //
 
 #include "rcl_bridge.h"
@@ -8,6 +9,7 @@
 #include <rcl/error_handling.h>
 #include <rcl/graph.h>
 #include <rcutils/allocator.h>
+#include <rcutils/types/string_array.h>
 #include <rmw/names_and_types.h>
 #include <rmw/topic_endpoint_info_array.h>
 #include <rmw/types.h>
@@ -17,6 +19,7 @@
 
 #include <stdbool.h>
 #include <stddef.h>
+#include <string.h>
 
 // The CRCL_RMW_* values in rcl_bridge.h are what Swift compares the reported
 // QoS against. They must stay rmw's own enum values.
@@ -105,6 +108,78 @@ int crcl_graph_snapshot(crcl_node_t *n, crcl_graph_publisher_callback_t cb, void
     swiftros2_signal_mask_scope_t scope;
     swiftros2_signal_mask_scope_enter(&scope);
     int ret = graph_snapshot(n, cb, ctx);
+    swiftros2_signal_mask_scope_exit(&scope);
+    return ret;
+}
+
+/// Whether the node at `index` has the name and namespace of an earlier one.
+static bool is_repeated_node(
+    const rcutils_string_array_t *names, const rcutils_string_array_t *namespaces, size_t index) {
+    for (size_t i = 0; i < index; ++i) {
+        if (names->data[i] && namespaces->data[i] &&
+            strcmp(names->data[i], names->data[index]) == 0 &&
+            strcmp(namespaces->data[i], namespaces->data[index]) == 0) {
+            return true;
+        }
+    }
+    return false;
+}
+
+/// Reports the services of one node. Returns 0 also when the node has left.
+static int graph_services_of_node(
+    crcl_node_t *n, const char *name, const char *namespace_,
+    crcl_graph_service_server_callback_t cb, void *ctx) {
+    rcl_allocator_t alloc = rcl_get_default_allocator();
+    rcl_names_and_types_t services = rcl_get_zero_initialized_names_and_types();
+    rcl_ret_t ret =
+        rcl_get_service_names_and_types_by_node(&n->node, &alloc, name, namespace_, &services);
+    if (ret == RCL_RET_OK) {
+        for (size_t i = 0; i < services.names.size; ++i) {
+            const char *service = services.names.data[i];
+            if (!service) continue;
+            for (size_t j = 0; j < services.types[i].size; ++j) {
+                cb(ctx, service, or_empty(services.types[i].data[j]), name, namespace_);
+            }
+        }
+    } else if (ret == RCL_RET_NODE_NAME_NON_EXISTENT) {
+        rcl_reset_error();
+        ret = RCL_RET_OK;
+    } else {
+        crcl__capture_rcl_error();
+    }
+    if (rcl_names_and_types_fini(&services) != RCL_RET_OK) rcl_reset_error();
+    return (int)ret;
+}
+
+static int graph_service_servers(
+    crcl_node_t *n, crcl_graph_service_server_callback_t cb, void *ctx) {
+    rcl_allocator_t alloc = rcl_get_default_allocator();
+    rcutils_string_array_t names = rcutils_get_zero_initialized_string_array();
+    rcutils_string_array_t namespaces = rcutils_get_zero_initialized_string_array();
+    int result = (int)rcl_get_node_names(&n->node, alloc, &names, &namespaces);
+    if (result != RCL_RET_OK) {
+        crcl__capture_rcl_error();
+    } else {
+        for (size_t i = 0; i < names.size && result == 0; ++i) {
+            if (!names.data[i] || !namespaces.data[i]) continue;
+            if (is_repeated_node(&names, &namespaces, i)) continue;
+            result = graph_services_of_node(n, names.data[i], namespaces.data[i], cb, ctx);
+        }
+    }
+    if (rcutils_string_array_fini(&names) != RCUTILS_RET_OK) rcl_reset_error();
+    if (rcutils_string_array_fini(&namespaces) != RCUTILS_RET_OK) rcl_reset_error();
+    return result;
+}
+
+int crcl_graph_service_servers(
+    crcl_node_t *n, crcl_graph_service_server_callback_t cb, void *ctx) {
+    if (!n || !cb) {
+        crcl__set_error("crcl_graph_service_servers: NULL node or callback");
+        return -1;
+    }
+    swiftros2_signal_mask_scope_t scope;
+    swiftros2_signal_mask_scope_enter(&scope);
+    int ret = graph_service_servers(n, cb, ctx);
     swiftros2_signal_mask_scope_exit(&scope);
     return ret;
 }
