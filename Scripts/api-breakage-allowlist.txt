@@ -122,3 +122,7 @@ API breakage: enumelement DDSError.discoveryFailed has been added as a new enum 
 # `TopicGraphSession` is a `package` protocol, listed by the digest; no client can
 # conform to it.
 API breakage: func TopicGraphSession.graphSnapshot() has been added as a protocol requirement
+
+# 3.4: the wait for a publisher's history is an option of the subscription, so the
+# constant is gone. A `package` declaration, listed by the digest.
+API breakage: var ZenohTransportSession.historyQueryTimeoutMs has been removed
