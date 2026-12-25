@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- **`ActionGoalHandle.cancel()` reports a cancel that an rclpy server refused.** rclpy does not set a return code when its cancel callback refuses: it answers `ERROR_NONE` and leaves the goal out of `goals_canceling`, where rclcpp, and so Nav2, answers `ERROR_REJECTED`. `cancel()` read only the code, returned as if the goal were canceling, and the caller waited for a goal that went on. It now throws `ActionError.cancelRejected(reason: .rejected)` when the answer is `ERROR_NONE` without the goal in the list. No public declaration changes; `ROS2ActionClient.cancelGoals(beforeStamp:)` already returned the list and is unchanged.
+
 ## [3.4.0] - 2026-12-25
 
 Minor release: `ROS2Context.graph()` lists a domain's services and subscriptions beside its topics, a subscription can be made by the name of a type the app has no Swift code for, and a subscription can wait longer for large latched messages on wire Zenoh. Additive: no existing public declaration changes. Android builds need NDK r30; the 3.3.x → 3.4.0 row of [`MIGRATION.md`](MIGRATION.md) has both. The release carries the four xcframeworks of 3.3.0 unchanged, because nothing they are built from changed; `Package.swift` keeps `CZenohPico` on the 3.3.0-rc.1 assets and the other three binary targets on the 2.3.0 assets.
