@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [3.4.0] - 2026-12-25
+
+Minor release: `ROS2Context.graph()` lists a domain's services and subscriptions beside its topics, a subscription can be made by the name of a type the app has no Swift code for, and a subscription can wait longer for large latched messages on wire Zenoh. Additive: no existing public declaration changes. Android builds need NDK r30; the 3.3.x → 3.4.0 row of [`MIGRATION.md`](MIGRATION.md) has both. The release carries the four xcframeworks of 3.3.0 unchanged, because nothing they are built from changed; `Package.swift` keeps `CZenohPico` on the 3.3.0-rc.1 assets and the other three binary targets on the 2.3.0 assets.
+
 ### Added
 
 - **Services in the graph.** `ROS2Context.graph()` returns a `ROS2Graph`: `topics`, what `topicGraph()` lists, and `services`, one `ServiceInfo` per service name and type with the nodes that serve it, on wire Zenoh, wire DDS and RCL. Hidden services (parameter services, an action's three) are listed; a name only a client asks for is not. All lists come from one read. `topicGraph()` is unchanged, and an app that polls more than the published topics polls `graph()` alone.
