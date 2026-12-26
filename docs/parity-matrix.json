@@ -501,6 +501,74 @@
       }
     },
     {
+      "apiSymbol" : "ROS2Node.createRawClient(name:typeName:typeHash:qos:)",
+      "evidence" : "Umbrella-only: every transport client already takes and returns CDR bytes; ROS2RawClient hands them on, and ROS2Client is built on it. RCL: gated on the srv registry like service.client, unsupportedFeature for any other type. pure-Swift: wire Zenoh keys the service with the given service type hash, wire DDS needs none.",
+      "id" : "service.client.raw",
+      "platforms" : [
+        "iOS",
+        "Catalyst",
+        "macOS",
+        "visionOS",
+        "Linux"
+      ],
+      "pureSwift" : "supported",
+      "rcl" : "partial",
+      "severity" : "minor",
+      "typeApplicability" : "bundled",
+      "verification" : {
+        "correctness" : {
+          "value" : "HostTypeTests through Scripts/host-graph/check.sh: Trigger called with bytes (ci: the wire transports against rmw_zenoh_cpp and rmw_cyclonedds_cpp of Jazzy and Lyrical; ci-rcl: Linux RCL on rmw_cyclonedds_cpp), and GetParameters with a request written from the node's own description; RawClientTests (mock)",
+          "verdict" : "pass"
+        },
+        "latency" : {
+          "value" : "n/a — not a data path",
+          "verdict" : "na"
+        },
+        "resource" : {
+          "value" : "n/a — not a Conduit on-device publish path",
+          "verdict" : "na"
+        },
+        "soak" : {
+          "value" : "n/a — not a streaming publish data path (or covered by corpus / publish-side soak)",
+          "verdict" : "na"
+        }
+      }
+    },
+    {
+      "apiSymbol" : "ROS2Node.typeDescription(of:typeHash:fromNode:namespace:timeout:)",
+      "evidence" : "One call of the node's get_type_description with the messages of TypeDescriptionInterfaces (swift-ros2-rosidl). RCL: type_description_interfaces is not in the srv registry, so it throws unsupportedFeature. pure-Swift: wire Zenoh and wire DDS, the latter for servers on rmw_cyclonedds_cpp.",
+      "id" : "type.description",
+      "platforms" : [
+        "iOS",
+        "Catalyst",
+        "macOS",
+        "visionOS",
+        "Linux"
+      ],
+      "pureSwift" : "supported",
+      "rcl" : "missing",
+      "severity" : "minor",
+      "typeApplicability" : "n-a",
+      "verification" : {
+        "correctness" : {
+          "value" : "HostTypeTests through Scripts/host-graph/check.sh: rclpy nodes describe every type of their topics, services and actions, a hash they do not have is refused, and SwiftROS2Dynamic reads each answer (ci: the wire transports against rmw_zenoh_cpp and rmw_cyclonedds_cpp of Jazzy and Lyrical); RawClientTests (mock)",
+          "verdict" : "pass"
+        },
+        "latency" : {
+          "value" : "n/a — not a data path",
+          "verdict" : "na"
+        },
+        "resource" : {
+          "value" : "n/a — not a Conduit on-device publish path",
+          "verdict" : "na"
+        },
+        "soak" : {
+          "value" : "n/a — not a streaming publish data path (or covered by corpus / publish-side soak)",
+          "verdict" : "na"
+        }
+      }
+    },
+    {
       "apiSymbol" : "ROS2Node parameters",
       "evidence" : "backend-agnostic ParameterStore actor; declareParameter identical across backends",
       "id" : "param.declare",

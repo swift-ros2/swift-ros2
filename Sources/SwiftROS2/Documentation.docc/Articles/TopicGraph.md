@@ -118,6 +118,28 @@ A hash is `nil` when the node does not announce it, or when the transport does n
 Over DDS a node on Jazzy or Kilted announces the hashes of a service's request and response
 only, and the hash of the service cannot be computed from those two.
 
+## Asking what a type is
+
+A node tells the definition of the types it uses to whoever has their hashes, so an app can
+read a topic, or call a service, whose type it was not built with:
+
+```swift
+let graph = try await context.graph()
+guard
+    let topic = graph.topics.first(where: { $0.name == "/dock/state" }),
+    let publisher = topic.publishers.first(where: { $0.typeHash != nil }),
+    let typeHash = publisher.typeHash
+else { return }
+let answer = try await node.typeDescription(
+    of: topic.typeName, typeHash: typeHash,
+    fromNode: publisher.nodeName, namespace: publisher.nodeNamespace)
+```
+
+`DynamicMessageType` of the `SwiftROS2Dynamic` product of swift-ros2-rosidl is made from the
+answer. It reads the messages of a ``ROS2RawSubscription`` and writes the requests of a
+``ROS2RawClient``. Nodes answer from Jazzy on. On wire DDS only a node on
+`rmw_cyclonedds_cpp` can be asked, as with every service, and on RCL none can.
+
 ## Polling both graphs
 
 An app that polls more than the published topics polls ``ROS2Context/graph()`` alone: a

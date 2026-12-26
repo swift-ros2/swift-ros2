@@ -71,11 +71,13 @@ identical on both backends.
 - ``ServiceInfo``
 - ``TopicInfo``
 - ``EndpointQoS``
+- ``ROS2Node/typeDescription(of:typeHash:fromNode:namespace:timeout:)``
 
 ### Services
 
 - ``ROS2Service``
 - ``ROS2Client``
+- ``ROS2RawClient``
 - ``ServiceError``
 
 ### Actions

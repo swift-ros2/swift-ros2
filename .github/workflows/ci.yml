@@ -394,12 +394,16 @@ jobs:
           for rmw in rmw_zenoh_cpp rmw_cyclonedds_cpp rmw_fastrtps_cpp; do
             log="$RUNNER_TEMP/$rmw.log"
             echo "::group::$rmw"
-            timeout -k 10 300 Scripts/host-graph/check.sh "$rmw" \
-              bash -c 'for c in HostSubscriptionTests HostGraphTests; do swift test --skip-build --filter $c; done' \
+            timeout -k 10 300 Scripts/host-graph/check.sh "$rmw" bash -c \
+              'for c in HostSubscriptionTests HostTypeTests HostGraphTests; do swift test --skip-build --filter $c; done' \
               2>&1 | tee "$log" || true
             echo "::endgroup::"
-            for test in testALargeLatchedMessageArrives testMessagesOfTypesKnownByNameArrive \
-              testTheGraphIsWhatTheCommandLineSays; do
+            tests=(testALargeLatchedMessageArrives testMessagesOfTypesKnownByNameArrive testTheGraphIsWhatTheCommandLineSays)
+            # Fast DDS does not answer the services of CycloneDDS, so HostTypeTests skip there.
+            if [ "$rmw" != rmw_fastrtps_cpp ]; then
+              tests+=(testNodesDescribeTheirTypes testAMessageAndACallOfDescribedTypes testACallWithBytes)
+            fi
+            for test in "${tests[@]}"; do
               grep -q "$test' passed" "$log" || { echo "::error::$test did not pass over $rmw"; failed=1; }
             done
           done

@@ -654,7 +654,7 @@ products.append(.library(name: "SwiftROS2", targets: ["SwiftROS2"]))
 var swiftROS2Deps: [Target.Dependency] = [
     rosidl("SwiftROS2CDR"), rosidl("SwiftROS2Messages"), rosidl("BuiltinInterfaces"),
     rosidl("UniqueIdentifierMsgs"), rosidl("ActionMsgs"), rosidl("RclInterfaces"),
-    "SwiftROS2Transport", "SwiftROS2Wire",
+    rosidl("TypeDescriptionInterfaces"), "SwiftROS2Transport", "SwiftROS2Wire",
 ]
 if canBuildDDS {
     swiftROS2Deps.append("SwiftROS2DDS")
@@ -687,7 +687,8 @@ if enableRcl {
 }
 
 var integrationDeps: [Target.Dependency] = [
-    "SwiftROS2", rosidl("SwiftROS2Messages"), "SwiftROS2Transport", "SwiftROS2ExampleInterfaces",
+    "SwiftROS2", rosidl("SwiftROS2Messages"), rosidl("SwiftROS2Dynamic"),
+    rosidl("TypeDescriptionInterfaces"), "SwiftROS2Transport", "SwiftROS2ExampleInterfaces",
     "SwiftROS2TestFixtures", "SwiftROS2TestSupport",
 ]
 var integrationSwiftSettings: [SwiftSetting] = ddsSwiftSettings
@@ -781,8 +782,8 @@ targets.append(contentsOf: [
     .testTarget(
         name: "SwiftROS2Tests",
         dependencies: [
-            "SwiftROS2", rosidl("SwiftROS2Messages"), rosidl("SwiftROS2CDR"), "SwiftROS2ExampleInterfaces",
-            "SwiftROS2TestFixtures", "SwiftROS2TestSupport",
+            "SwiftROS2", rosidl("SwiftROS2Messages"), rosidl("SwiftROS2CDR"), rosidl("TypeDescriptionInterfaces"),
+            "SwiftROS2ExampleInterfaces", "SwiftROS2TestFixtures", "SwiftROS2TestSupport",
         ],
         path: "Tests/SwiftROS2Tests",
         swiftSettings: swiftROS2TestsSwiftSettings
@@ -1030,7 +1031,7 @@ let isDocsBuild = ProcessInfo.processInfo.environment["SWIFT_ROS2_DOCS_BUILD"] =
 
 var packageDependencies: [Package.Dependency] = [
     .package(url: "https://github.com/apple/swift-argument-parser.git", from: "1.5.0"),
-    .package(url: "https://github.com/swift-ros2/swift-ros2-rosidl.git", from: "1.1.0"),
+    .package(url: "https://github.com/swift-ros2/swift-ros2-rosidl.git", from: "1.5.0"),
 ]
 if isDocsBuild {
     packageDependencies.append(.package(url: "https://github.com/apple/swift-docc-plugin", from: "1.3.0"))

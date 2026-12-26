@@ -18,45 +18,29 @@ import SwiftROS2Transport
 /// let resp = try await cli.call(.init(), timeout: .seconds(5))
 /// ```
 public final class ROS2Client<S: ROS2ServiceType>: @unchecked Sendable, NodeEntity {
-    private let transport: any TransportClient
+    /// Sends and returns the bytes.
+    private let raw: ROS2RawClient
     /// The distribution whose message schemas the request encoder and response decoder use.
     private let distro: ROS2Distro
-    private let lock = NSLock()
-    private var closed = false
 
     /// The service name supplied at construction.
-    public var name: String { transport.name }
+    public var name: String { raw.name }
 
     /// Whether the client is still active.
-    public var isActive: Bool {
-        lock.lock()
-        defer { lock.unlock() }
-        return !closed && transport.isActive
-    }
+    public var isActive: Bool { raw.isActive }
 
     init(transport: any TransportClient, distro: ROS2Distro) {
-        self.transport = transport
+        raw = ROS2RawClient(transport: transport, typeName: S.typeInfo.serviceName)
         self.distro = distro
     }
 
     /// Wait until a matching service is reachable, or throw if `timeout` elapses.
     public func waitForService(timeout: Duration) async throws {
-        do {
-            try await transport.waitForService(timeout: timeout)
-        } catch {
-            throw ServiceError.mapping(error)
-        }
+        try await raw.waitForService(timeout: timeout)
     }
 
     /// Send `request` and await the typed response.
     public func call(_ request: S.Request, timeout: Duration) async throws -> S.Response {
-        lock.lock()
-        if closed {
-            lock.unlock()
-            throw ServiceError.clientClosed
-        }
-        lock.unlock()
-
         // Encode the typed request into CDR.
         let requestCDR: Data
         do {
@@ -69,12 +53,7 @@ public final class ROS2Client<S: ROS2ServiceType>: @unchecked Sendable, NodeEnti
         }
 
         // Send and await reply.
-        let responseCDR: Data
-        do {
-            responseCDR = try await transport.call(requestCDR: requestCDR, timeout: timeout)
-        } catch {
-            throw ServiceError.mapping(error)
-        }
+        let responseCDR = try await raw.call(requestCDR, timeout: timeout)
 
         // Decode.
         do {
@@ -87,19 +66,12 @@ public final class ROS2Client<S: ROS2ServiceType>: @unchecked Sendable, NodeEnti
 
     /// Cancel the client, closing the underlying transport handle.
     public func cancel() {
-        try? closeEntity()
+        raw.cancel()
     }
 
     var nodeEntityKind: NodeEntityKind { .client }
 
     func closeEntity() throws {
-        lock.lock()
-        guard !closed else {
-            lock.unlock()
-            return
-        }
-        closed = true
-        lock.unlock()
-        try? transport.close()
+        try raw.closeEntity()
     }
 }
