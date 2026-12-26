@@ -145,12 +145,53 @@ final class ActionClientTests: XCTestCase {
         }
     }
 
+    /// rclpy keeps ERROR_NONE when its cancel callback refuses and only leaves the goal out of
+    /// `goals_canceling`; rclcpp answers ERROR_REJECTED there.
+    func testHandleCancelIsRejectedWhenNoErrorComesWithoutTheGoal() async throws {
+        let (ctx, handle) = try await Self.sendGoal(cancelReturnCode: 0, cancelListing: { _ in [] })
+        await Self.assertCancelIsRejected(handle)
+        await ctx.shutdown()
+    }
+
+    func testHandleCancelIsRejectedWhenOnlyAnotherGoalIsCanceling() async throws {
+        let (ctx, handle) = try await Self.sendGoal(
+            cancelReturnCode: 0, cancelListing: { _ in [Self.anotherGoal] })
+        await Self.assertCancelIsRejected(handle)
+        await ctx.shutdown()
+    }
+
+    func testHandleCancelReturnsWhenTheGoalIsOneOfSeveralCanceling() async throws {
+        let (ctx, handle) = try await Self.sendGoal(
+            cancelReturnCode: 0,
+            cancelListing: { requested in
+                [Self.anotherGoal] + MockActionClient.listsTheRequestedGoal(requested)
+            })
+        try await handle.cancel()
+        await ctx.shutdown()
+    }
+
+    private static let anotherGoal = [UInt8](repeating: 0xEE, count: 16)
+
+    private static func assertCancelIsRejected(
+        _ handle: ActionGoalHandle<FibonacciAction>, file: StaticString = #filePath, line: UInt = #line
+    ) async {
+        do {
+            try await handle.cancel()
+            XCTFail("expected cancelRejected", file: file, line: line)
+        } catch ActionError.cancelRejected(let reason) {
+            XCTAssertEqual(reason, .rejected, file: file, line: line)
+        } catch {
+            XCTFail("got \(error)", file: file, line: line)
+        }
+    }
+
     private static func sendGoal(
-        cancelReturnCode: Int8
+        cancelReturnCode: Int8,
+        cancelListing: @escaping MockActionClient.CancelListing = MockActionClient.listsTheRequestedGoal
     ) async throws -> (ROS2Context, ActionGoalHandle<FibonacciAction>) {
         let mock = MockTransportSession()
         mock.actionClientFactory = { _, _, _, _ in
-            MockActionClient.makeAccepting(cancelReturnCode: cancelReturnCode)
+            MockActionClient.makeAccepting(cancelReturnCode: cancelReturnCode, cancelListing: cancelListing)
         }
         let ctx = try await ROS2Context(
             transport: .zenoh(locator: "tcp/127.0.0.1:7447", domainId: 0),

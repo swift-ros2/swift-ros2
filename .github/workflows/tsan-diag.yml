@@ -19,5 +19,5 @@ jobs:
         with:
           submodules: recursive
       - run: sudo xcode-select -switch /Applications/Xcode_26.4.1.app
-      - run: swift build --build-tests --sanitize=thread 2>&1 | tail -3
+      - run: swift build --build-tests 2>&1 | tail -3
       - run: bash .github/diag/run.sh

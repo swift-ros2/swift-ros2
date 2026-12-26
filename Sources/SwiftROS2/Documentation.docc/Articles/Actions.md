@@ -132,6 +132,8 @@ the ``ActionResult`` that `result()` returns.
 To cancel a single goal: `try await handle.cancel()`. It throws ``ActionError/cancelRejected(reason:)``
 when the server refuses; the ``CancelRejection`` tells a goal that already finished
 (``CancelRejection/goalTerminated``) from a refusal, so a caller can ignore the former.
+A refusal is ``CancelRejection/rejected`` whether the server says so with `ERROR_REJECTED`, as
+rclcpp does, or answers `ERROR_NONE` and leaves the goal out of `goals_canceling`, as rclpy does.
 To cancel every active goal at-or-before a timestamp: `try await client.cancelGoals(beforeStamp: …)`.
 
 ## QoS

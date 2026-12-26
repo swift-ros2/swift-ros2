@@ -595,7 +595,12 @@ char* dds_bridge_copy_domain_config_xml(int32_t domain_id) {
 int32_t dds_bridge_test_create_raw_domain(int32_t domain_id) {
     swiftros2_signal_mask_scope_t scope;
     swiftros2_signal_mask_scope_enter(&scope);
-    dds_entity_t domain = dds_create_domain(domain_id, NULL);
+    // One receive thread, or deleting this domain can hang: see
+    // dds_bridge_build_domain_config_xml.
+    dds_entity_t domain = dds_create_domain(domain_id,
+        "<CycloneDDS xmlns=\"https://cdds.io/config\"><Domain id=\"any\"><Internal>"
+        "<MultipleReceiveThreads>false</MultipleReceiveThreads>"
+        "</Internal></Domain></CycloneDDS>");
     swiftros2_signal_mask_scope_exit(&scope);
     return domain;
 }
