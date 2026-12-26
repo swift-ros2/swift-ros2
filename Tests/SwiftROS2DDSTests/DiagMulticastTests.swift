@@ -35,7 +35,7 @@
             setsockopt(fd, SOL_SOCKET, SO_REUSEADDR, &one, 4)
             var s = address(in_addr(s_addr: INADDR_ANY), port)
             _ = withUnsafePointer(to: &s) {
-                $0.withMemoryRebound(to: sockaddr.self, capacity: 1) { bind(fd, $0, socklen_t(MemoryLayout<sockaddr_in>.size)) }
+                $0.withMemoryRebound(to: sockaddr.self, capacity: 1) { Darwin.bind(fd, $0, socklen_t(MemoryLayout<sockaddr_in>.size)) }
             }
             if let group {
                 var m = ip_mreq(imr_multiaddr: group, imr_interface: me)
