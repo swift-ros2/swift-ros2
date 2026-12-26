@@ -21,15 +21,19 @@ import XCTest
             struct Endpoint: Decodable {
                 let topic: String
                 let type: String
+                let hash: String?
                 let node: String
                 let reliable: Bool
                 let transientLocal: Bool
 
-                var line: String { "\(topic) \(type) \(node) reliable:\(reliable) transientLocal:\(transientLocal)" }
+                var line: String {
+                    "\(topic) \(type) \(hash ?? "no hash") \(node) reliable:\(reliable) transientLocal:\(transientLocal)"
+                }
             }
             struct Server: Decodable {
                 let name: String
                 let type: String
+                let hash: String
                 let node: String
             }
             struct Listed: Decodable {
@@ -65,7 +69,9 @@ import XCTest
 
             let topics = report.topics.map(\.line).sorted()
             let subscribedTopics = report.subscribedTopics.map(\.line).sorted()
-            let servers = report.services.map { "\($0.name) \($0.type) \($0.node)" }.sorted()
+            let announced = Self.serviceHashesAreAnnounced(in: environment)
+            let servers = report.services
+                .map { "\($0.name) \($0.type) \(announced ? $0.hash : "no hash") \($0.node)" }.sorted()
             XCTAssertGreaterThan(servers.count, 0)
             // Nothing publishes it: only its subscription puts it in the graph.
             XCTAssertFalse(report.topics.contains { $0.topic == "/initialpose" })
@@ -120,6 +126,17 @@ import XCTest
             await context.shutdown()
         }
 
+        /// Whether the graph can say the hash of a service's type: over Zenoh always, over DDS
+        /// when the nodes' distribution announces it, and not through rcl.
+        private static func serviceHashesAreAnnounced(in environment: [String: String]) -> Bool {
+            if environment["ROS2_HOST_LOCATOR"]?.isEmpty == false { return true }
+            #if SWIFT_ROS2_RCL
+                return false
+            #else
+                return !["humble", "jazzy", "kilted"].contains(environment["ROS2_HOST_DISTRO"] ?? "")
+            #endif
+        }
+
         private static func fullName(_ namespace: String, _ name: String) -> String {
             namespace == "/" ? "/\(name)" : "\(namespace)/\(name)"
         }
@@ -139,7 +156,7 @@ import XCTest
         ) -> [String] {
             endpoints.map {
                 Report.Endpoint(
-                    topic: topic, type: type, node: fullName($0.nodeNamespace, $0.nodeName),
+                    topic: topic, type: type, hash: $0.typeHash, node: fullName($0.nodeNamespace, $0.nodeName),
                     reliable: $0.reliability == .reliable, transientLocal: $0.durability == .transientLocal)
             }.filter { nodes.contains($0.node) }.map(\.line)
         }
@@ -159,8 +176,8 @@ import XCTest
 
         private static func servers(of graph: ROS2Graph, ownedBy nodes: [String]) -> [String] {
             graph.services.flatMap { service in
-                service.servers.map { fullName($0.nodeNamespace, $0.nodeName) }.filter(nodes.contains)
-                    .map { "\(service.name) \(service.typeName) \($0)" }
+                service.servers.map { ($0.typeHash ?? "no hash", fullName($0.nodeNamespace, $0.nodeName)) }
+                    .filter { nodes.contains($0.1) }.map { "\(service.name) \(service.typeName) \($0.0) \($0.1)" }
             }.sorted()
         }
     }

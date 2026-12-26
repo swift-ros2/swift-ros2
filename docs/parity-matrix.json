@@ -334,7 +334,7 @@
     },
     {
       "apiSymbol" : "ROS2Context.topicGraph()",
-      "evidence" : "rcl_graph.c crcl_graph_publishers (rcl_get_topic_names_and_types, then rcl_get_publishers_info_by_topic per name, inside the signal mask scope); RclClient.graphPublishers; RclTransportSession+Graph.swift reads it through the internal _swift_ros2_graph node (created on the first call, destroyed in close() before the context) on a serial graph queue under one lock, and maps RELIABLE / TRANSIENT_LOCAL, every other rmw value reading as best effort / volatile. Endpoints without ros_discovery_info (route-b raw writers, non-ROS writers) carry rmw's unknown node strings. pure-Swift: wire Zenoh lists publishers from the MP liveliness tokens, wire DDS from DCPSPublication and ros_discovery_info.",
+      "evidence" : "rcl_graph.c crcl_graph_publishers (rcl_get_topic_names_and_types, then rcl_get_publishers_info_by_topic per name, inside the signal mask scope); RclClient.graphPublishers; RclTransportSession+Graph.swift reads it through the internal _swift_ros2_graph node (created on the first call, destroyed in close() before the context) on a serial graph queue under one lock, and maps RELIABLE / TRANSIENT_LOCAL, every other rmw value reading as best effort / volatile. Endpoints without ros_discovery_info (route-b raw writers, non-ROS writers) carry rmw's unknown node strings. The type hash is topic_type_hash of rcl_topic_endpoint_info_t. pure-Swift: wire Zenoh lists publishers from the MP liveliness tokens, wire DDS from DCPSPublication and ros_discovery_info; the type hash is a field of the token, and typehash= in the USER_DATA of the endpoint.",
       "id" : "graph.topics",
       "platforms" : [
         "iOS",
@@ -402,7 +402,7 @@
     },
     {
       "apiSymbol" : "ROS2Context.graph()",
-      "evidence" : "rcl_graph.c crcl_graph_service_servers (rcl_get_node_names, then rcl_get_service_names_and_types_by_node once per node name, inside the signal mask scope; a node that left meanwhile is skipped); RclClient.graphServiceServers; RclTransportSession+Graph.swift reads it with the publishers in one critical section, through the node of graph.topics. rcl lists a server by its node, so a server without a node is not listed. pure-Swift: wire Zenoh lists servers from the SS liveliness tokens, wire DDS from the DCPSPublication writers of rr/ reply topics and ros_discovery_info.",
+      "evidence" : "rcl_graph.c crcl_graph_service_servers (rcl_get_node_names, then rcl_get_service_names_and_types_by_node once per node name, inside the signal mask scope; a node that left meanwhile is skipped); RclClient.graphServiceServers; RclTransportSession+Graph.swift reads it with the publishers in one critical section, through the node of graph.topics. rcl lists a server by its node, so a server without a node is not listed, and gives no type hash, so ServiceInfo.Server.typeHash is nil. pure-Swift: wire Zenoh lists servers from the SS liveliness tokens, wire DDS from the DCPSPublication writers of rr/ reply topics and ros_discovery_info; the type hash is a field of the token, and sertypehash= in the USER_DATA of the endpoint, which nodes write from Lyrical on.",
       "id" : "graph.services",
       "platforms" : [
         "iOS",

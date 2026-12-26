@@ -101,6 +101,7 @@ extension GraphTopicEndpoint {
             durability: record.durability == RclGraphEndpointRecord.rmwDurabilityTransientLocal
                 ? .transientLocal : .volatile,
             nodeName: record.nodeName,
-            nodeNamespace: record.nodeNamespace)
+            nodeNamespace: record.nodeNamespace,
+            typeHash: record.typeHash)
     }
 }

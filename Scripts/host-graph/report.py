@@ -7,15 +7,18 @@ The nodes are the ones to report; what other nodes (the command line's own, for 
 have in the graph is left out. The commands ask the ros2 daemon, whose graph fills up while
 it discovers the nodes, so the report is written once two in a row are the same.
 
-- `topics`: every topic the nodes publish, with type, node and QoS (`ros2 topic info -v`)
+- `topics`: every topic the nodes publish, with type, its hash, node and QoS (`ros2 topic info -v`)
 - `subscribedTopics`: the same for every topic they subscribe to
-- `services`: every service the nodes serve, by node (`ros2 node info`)
+- `services`: every service the nodes serve, by node (`ros2 node info`), with the hash of its type
+  from the installed definition, because that command says none
 - `listedServices`: `ros2 service list`, which also has the names only a client asks for
 - `actions`: every action with its servers and clients (`ros2 action list`, `… info`)
 """
 
 import concurrent.futures
+import functools
 import json
+import pathlib
 import re
 import subprocess
 import sys
@@ -47,6 +50,17 @@ def node_section(lines, title):
     return rows
 
 
+@functools.lru_cache(maxsize=None)
+def installed_hash(type_name):
+    """The hash of a service type, from the JSON that rosidl installs beside its definition."""
+    package, kind, base = type_name.split("/")
+    if kind == "action":
+        base = re.sub("_(SendGoal|GetResult)$", "", base)
+    prefix = ros2("pkg", "prefix", "--share", package)[0]
+    description = json.loads((pathlib.Path(prefix) / kind / f"{base}.json").read_text())
+    return next(row["hash_string"] for row in description["type_hashes"] if row["type_name"] == type_name)
+
+
 def full_name(namespace, name):
     return f"{namespace.rstrip('/')}/{name}"
 
@@ -69,6 +83,7 @@ def endpoints(topic, nodes):
                 {
                     "topic": topic,
                     "type": endpoint["Topic type"],
+                    "hash": endpoint["Topic type hash"],
                     "node": node,
                     "reliable": endpoint["Reliability"] == "RELIABLE",
                     "transientLocal": endpoint["Durability"] == "TRANSIENT_LOCAL",
@@ -113,7 +128,10 @@ def read(nodes, pool):
         "nodes": nodes,
         "topics": rows("PUBLISHER"),
         "subscribedTopics": rows("SUBSCRIPTION"),
-        "services": [{"name": name, "type": type_name, "node": node} for name, type_name, node in services],
+        "services": [
+            {"name": name, "type": type_name, "hash": installed_hash(type_name), "node": node}
+            for name, type_name, node in services
+        ],
         "listedServices": [
             {"name": name, "type": type_name} for line in listed.result() for name, type_name in name_and_type(line)
         ],

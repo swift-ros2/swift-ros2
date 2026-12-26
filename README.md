@@ -122,9 +122,11 @@ A topic is in `subscribedTopics` whether or not anything publishes it, so an app
 
 Hidden services are listed too: a node's parameter services and the three of an action (`/<action>/_action/send_goal` and its siblings). A name only a client asks for, which `ros2 service list` shows, is not. All lists come from one read, and what the next section says of `topicGraph()` (your own endpoints, unknown nodes, freshness, errors) holds for each of them. An app that polls more than the published topics polls `graph()` alone. On wire Zenoh the router answers with every endpoint of the domain, so an app that needs the topics only keeps `topicGraph()`, whose answer is smaller.
 
+Every endpoint carries the hash of its type (3.5 and later): `EndpointQoS.typeHash` for a publisher or a subscription, `ServiceInfo.Server.typeHash` for the type of a service, the value that `ros2 topic info -v` prints as "Topic type hash". Two endpoints with one type name and different hashes have different versions of the type. It is `nil` where it is not known: on Humble, which has no type hashes, and for services over DDS before Lyrical and on RCL.
+
 ### Topic graph
 
-`ROS2Context.topicGraph()` (3.1 and later) lists the published topics of the context's ROS domain, like `ros2 topic list -t` with the publishers of `ros2 topic info -v`. Each `TopicInfo` is one topic name and type, with an `EndpointQoS` per publisher: its reliability, durability, node name and node namespace.
+`ROS2Context.topicGraph()` (3.1 and later) lists the published topics of the context's ROS domain, like `ros2 topic list -t` with the publishers of `ros2 topic info -v`. Each `TopicInfo` is one topic name and type, with an `EndpointQoS` per publisher: its reliability, durability, node name, node namespace and type hash.
 
 ```swift
 for topic in try await context.topicGraph() {

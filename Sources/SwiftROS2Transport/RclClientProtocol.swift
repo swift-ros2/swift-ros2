@@ -140,10 +140,12 @@ package struct RclGraphEndpointRecord: Sendable, Equatable {
     /// The node namespace rmw reports, `_NODE_NAMESPACE_UNKNOWN_` when it cannot
     /// attribute the endpoint.
     package let nodeNamespace: String
+    /// The type hash (`RIHS01_…`), or `nil` for an endpoint that announces none.
+    package let typeHash: String?
 
     package init(
         topicName: String, typeName: String, reliability: Int32, durability: Int32,
-        nodeName: String, nodeNamespace: String
+        nodeName: String, nodeNamespace: String, typeHash: String? = nil
     ) {
         self.topicName = topicName
         self.typeName = typeName
@@ -151,6 +153,7 @@ package struct RclGraphEndpointRecord: Sendable, Equatable {
         self.durability = durability
         self.nodeName = nodeName
         self.nodeNamespace = nodeNamespace
+        self.typeHash = typeHash
     }
 }
 

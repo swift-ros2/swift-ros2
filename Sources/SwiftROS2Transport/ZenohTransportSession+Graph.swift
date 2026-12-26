@@ -67,7 +67,8 @@ extension GraphTopicEndpoint {
             reliability: info.reliability == .reliable ? .reliable : .bestEffort,
             durability: info.durability == .transientLocal ? .transientLocal : .volatile,
             nodeName: info.nodeName,
-            nodeNamespace: info.nodeNamespace)
+            nodeNamespace: info.nodeNamespace,
+            typeHash: info.typeHash)
     }
 }
 
@@ -79,6 +80,7 @@ extension GraphServiceServer {
             serviceName: endpoint.name,
             typeName: endpoint.typeName,
             nodeName: entity.nodeName,
-            nodeNamespace: entity.nodeNamespace)
+            nodeNamespace: entity.nodeNamespace,
+            typeHash: endpoint.typeHash)
     }
 }

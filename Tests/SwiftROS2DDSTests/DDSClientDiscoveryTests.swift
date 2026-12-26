@@ -32,7 +32,7 @@ final class DDSClientDiscoveryTests: XCTestCase {
         let latched = try client.createRawWriter(
             topicName: latchedTopic, typeName: Self.type,
             qos: DDSBridgeQoSConfig(reliability: .reliable, durability: .transientLocal, historyDepth: 1),
-            userData: nil)
+            userData: "typehash=RIHS01_11;")
         let bestEffort = try client.createRawWriter(
             topicName: bestEffortTopic, typeName: Self.type, qos: DDSBridgeQoSConfig(), userData: nil)
         let latchedGUID = try XCTUnwrap(client.writerGUID(latched))
@@ -45,7 +45,8 @@ final class DDSClientDiscoveryTests: XCTestCase {
             byGUID[latchedGUID],
             DDSDiscoveredEndpoint(
                 endpointGUID: latchedGUID, participantGUID: participant, topicName: latchedTopic,
-                typeName: Self.type, reliability: .reliable, durability: .transientLocal))
+                typeName: Self.type, reliability: .reliable, durability: .transientLocal,
+                userData: Array("typehash=RIHS01_11;".utf8)))
         XCTAssertEqual(
             byGUID[bestEffortGUID],
             DDSDiscoveredEndpoint(

@@ -378,6 +378,11 @@ typedef struct {
     const char* type_name;
     bridge_discovered_reliability_t reliability;
     bridge_discovered_durability_t durability;
+    /// The endpoint's USER_DATA, for example "typehash=RIHS01_...;", not null-terminated.
+    /// NULL when it has none.
+    const uint8_t* user_data;
+    /// The number of bytes at `user_data`.
+    size_t user_data_size;
 } bridge_endpoint_info_t;
 
 /// Called once per alive writer, or once per alive reader, by

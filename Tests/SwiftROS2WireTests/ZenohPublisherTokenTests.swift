@@ -68,7 +68,8 @@ final class ZenohPublisherTokenTests: XCTestCase {
             ZenohWireCodec.parsePublisherToken(token),
             Info(
                 topicName: "/gt/map", typeName: "nav_msgs/msg/OccupancyGrid", reliability: .reliable,
-                durability: .transientLocal, nodeName: "pub_node", nodeNamespace: "/gt"))
+                durability: .transientLocal, nodeName: "pub_node", nodeNamespace: "/gt",
+                typeHash: "RIHS01_f8a0c2e7bf8bc7f5d4b5f6a8b0e2c3d4e5f6a7b8c9d0e1f2a3b4c5d6e7f8a9b0"))
     }
 
     /// Jazzy and later omit an absent hash: the QoS is index 11.
@@ -89,7 +90,8 @@ final class ZenohPublisherTokenTests: XCTestCase {
             ZenohWireCodec.parsePublisherToken(token),
             Info(
                 topicName: "/e2e/chatter", typeName: "std_msgs/msg/String", reliability: .reliable,
-                durability: .volatile, nodeName: "host_node", nodeNamespace: "/e2e"))
+                durability: .volatile, nodeName: "host_node", nodeNamespace: "/e2e",
+                typeHash: "RIHS01_df668c740482bbd48fb39d76a70dfd4bd59db1288021743503259e948f6b1a18"))
     }
 
     // MARK: - QoS fields
@@ -127,11 +129,14 @@ final class ZenohPublisherTokenTests: XCTestCase {
 
     func testComponentsAfterTheQoSAreIgnored() {
         let base = "@ros2_lv/0/z/1/2/MP/%/%/n/%t/std_msgs::msg::dds_::String_"
-        let expected = Info(
-            topicName: "/t", typeName: "std_msgs/msg/String", reliability: .reliable, durability: .volatile,
-            nodeName: "n", nodeNamespace: "/")
-        XCTAssertEqual(ZenohWireCodec.parsePublisherToken("\(base)/::,10:,:,:,,/backends:cpu:"), expected)
-        XCTAssertEqual(ZenohWireCodec.parsePublisherToken("\(base)/RIHS01_00/::,10:,:,:,,/future/suffix"), expected)
+        func expected(_ typeHash: String?) -> Info {
+            Info(
+                topicName: "/t", typeName: "std_msgs/msg/String", reliability: .reliable, durability: .volatile,
+                nodeName: "n", nodeNamespace: "/", typeHash: typeHash)
+        }
+        XCTAssertEqual(ZenohWireCodec.parsePublisherToken("\(base)/::,10:,:,:,,/backends:cpu:"), expected(nil))
+        XCTAssertEqual(
+            ZenohWireCodec.parsePublisherToken("\(base)/RIHS01_00/::,10:,:,:,,/future/suffix"), expected("RIHS01_00"))
     }
 
     func testActionFeedbackAndStatusTokens() {
@@ -146,12 +151,14 @@ final class ZenohPublisherTokenTests: XCTestCase {
             Info(
                 topicName: "/gt/fibonacci/_action/feedback",
                 typeName: "example_interfaces/action/Fibonacci_FeedbackMessage",
-                reliability: .reliable, durability: .volatile, nodeName: "pub_node", nodeNamespace: "/gt"))
+                reliability: .reliable, durability: .volatile, nodeName: "pub_node", nodeNamespace: "/gt",
+                typeHash: "RIHS01_11"))
         XCTAssertEqual(
             ZenohWireCodec.parsePublisherToken(status),
             Info(
                 topicName: "/gt/fibonacci/_action/status", typeName: "action_msgs/msg/GoalStatusArray",
-                reliability: .reliable, durability: .transientLocal, nodeName: "pub_node", nodeNamespace: "/gt"))
+                reliability: .reliable, durability: .transientLocal, nodeName: "pub_node", nodeNamespace: "/gt",
+                typeHash: "RIHS01_22"))
     }
 
     func testOtherEntitiesAndMalformedTokensAreIgnored() {
@@ -203,7 +210,8 @@ final class ZenohPublisherTokenTests: XCTestCase {
                             ZenohWireCodec.parsePublisherToken(token),
                             Info(
                                 topicName: "/gt/map", typeName: "nav_msgs/msg/OccupancyGrid", reliability: reliability,
-                                durability: durability, nodeName: "pub_node", nodeNamespace: expectedNamespace),
+                                durability: durability, nodeName: "pub_node", nodeNamespace: expectedNamespace,
+                                typeHash: distro == .humble ? nil : hash),
                             "\(distro) \(token)")
                     }
                 }

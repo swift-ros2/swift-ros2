@@ -112,6 +112,8 @@ package struct DDSDiscoveredEndpoint: Sendable, Equatable {
     package let typeName: String
     package let reliability: Reliability
     package let durability: Durability
+    /// The endpoint's USER_DATA, `typehash=RIHS01_…;` among it from Jazzy on.
+    package let userData: [UInt8]
 
     package init(
         endpointGUID: [UInt8],
@@ -119,7 +121,8 @@ package struct DDSDiscoveredEndpoint: Sendable, Equatable {
         topicName: String,
         typeName: String,
         reliability: Reliability,
-        durability: Durability
+        durability: Durability,
+        userData: [UInt8] = []
     ) {
         self.endpointGUID = endpointGUID
         self.participantGUID = participantGUID
@@ -127,6 +130,7 @@ package struct DDSDiscoveredEndpoint: Sendable, Equatable {
         self.typeName = typeName
         self.reliability = reliability
         self.durability = durability
+        self.userData = userData
     }
 }
 

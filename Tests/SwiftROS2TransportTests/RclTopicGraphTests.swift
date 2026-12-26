@@ -24,11 +24,11 @@ final class RclTopicGraphTests: XCTestCase {
 
     private func record(
         _ topic: String, type: String = "std_msgs/msg/String", reliability: Int32 = reliable,
-        durability: Int32 = volatile, node: String = "talker", namespace: String = "/"
+        durability: Int32 = volatile, node: String = "talker", namespace: String = "/", typeHash: String? = nil
     ) -> RclGraphEndpointRecord {
         RclGraphEndpointRecord(
             topicName: topic, typeName: type, reliability: reliability, durability: durability,
-            nodeName: node, nodeNamespace: namespace)
+            nodeName: node, nodeNamespace: namespace, typeHash: typeHash)
     }
 
     func testRmwConstantsMatchTheRmwEnums() {
@@ -93,7 +93,7 @@ final class RclTopicGraphTests: XCTestCase {
         client.graphRecords = [
             record(
                 "/graph_ns/map", type: "nav_msgs/msg/OccupancyGrid", durability: Self.transientLocal,
-                node: "graph_pub", namespace: "/graph_ns"),
+                node: "graph_pub", namespace: "/graph_ns", typeHash: "RIHS01_11"),
             record(
                 "/fibonacci/_action/feedback", type: "example_interfaces/action/Fibonacci_FeedbackMessage",
                 node: "graph_pub", namespace: "/graph_ns"),
@@ -114,7 +114,8 @@ final class RclTopicGraphTests: XCTestCase {
             [
                 GraphTopicEndpoint(
                     topicName: "/graph_ns/map", typeName: "nav_msgs/msg/OccupancyGrid", reliability: .reliable,
-                    durability: .transientLocal, nodeName: "graph_pub", nodeNamespace: "/graph_ns"),
+                    durability: .transientLocal, nodeName: "graph_pub", nodeNamespace: "/graph_ns",
+                    typeHash: "RIHS01_11"),
                 GraphTopicEndpoint(
                     topicName: "/fibonacci/_action/feedback",
                     typeName: "example_interfaces/action/Fibonacci_FeedbackMessage", reliability: .reliable,

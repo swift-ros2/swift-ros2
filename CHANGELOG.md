@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- **Type hashes in the graph.** Every endpoint of `ROS2Context.graph()` and `topicGraph()` carries the RIHS01 hash of its type: `EndpointQoS.typeHash` for a publisher or a subscription, `ServiceInfo.Server.typeHash` for the type of a service. An app tells versions of one type apart by it, and it is what a node's `get_type_description` service asks for. Topics have it from Jazzy on, over wire Zenoh, wire DDS and RCL. Services have it from Jazzy on over wire Zenoh and from Lyrical on over wire DDS, because a Jazzy or Kilted node announces the hashes of the request and the response only; on RCL it is `nil`. Humble has no type hashes. `HostGraphTests` compares the hashes with those of real Jazzy and Lyrical nodes over three RMWs. The initializers without `typeHash:` stay.
+
 ## [3.4.1] - 2026-12-25
 
 Patch release: a cancel that an rclpy action server refuses is reported, and a wire DDS session no longer waits forever for the domain of the one before it. No public declaration changes; the one behavior to know is in `MIGRATION.md`. The release carries the four xcframeworks of 3.4.0 unchanged, because nothing they are built from changed; `Package.swift` keeps `CZenohPico` on the 3.3.0-rc.1 assets and the other three binary targets on the 2.3.0 assets.

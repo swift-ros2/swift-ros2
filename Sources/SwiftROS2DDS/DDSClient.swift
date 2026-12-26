@@ -182,7 +182,8 @@ private func ddsDiscoveredEndpoint(_ info: UnsafePointer<bridge_endpoint_info_t>
     return DDSDiscoveredEndpoint(
         endpointGUID: ddsGUID(info.endpoint_guid), participantGUID: ddsGUID(info.participant_guid),
         topicName: String(cString: topic), typeName: String(cString: type),
-        reliability: reliability, durability: durability)
+        reliability: reliability, durability: durability,
+        userData: Array(UnsafeBufferPointer(start: info.user_data, count: info.user_data_size)))
 }
 
 /// C-callable bridge matching `dds_bridge_participant_callback_t`.

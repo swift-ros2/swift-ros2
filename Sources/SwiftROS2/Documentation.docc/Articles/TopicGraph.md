@@ -11,9 +11,9 @@ domain that has at least one known publisher, the information `ros2 topic list -
 
 Each ``TopicInfo`` is one topic name and one type. A topic published with two types
 appears twice, with the same ``TopicInfo/name``. Its ``TopicInfo/publishers`` hold one
-``EndpointQoS`` per publisher: reliability, durability, node name and node namespace.
-The result is sorted by name and then type; the publishers by node namespace, node
-name, reliability (reliable first) and durability (volatile first).
+``EndpointQoS`` per publisher: reliability, durability, node name, node namespace and
+type hash. The result is sorted by name and then type; the publishers by node namespace,
+node name, reliability (reliable first), durability (volatile first) and type hash.
 
 ```swift
 import SwiftROS2
@@ -99,6 +99,26 @@ for topic in poses {
   of them is reliable, transient-local when one of them is transient-local.
 - **Action clients.** A node that subscribes to `/<action>/_action/feedback` is a client of
   that action.
+
+## Type hashes
+
+``EndpointQoS/typeHash`` is the hash of the message type as the endpoint's node has it, and
+``ServiceInfo/Server/typeHash`` that of the service type: `RIHS01_` and 64 hexadecimal
+digits, computed from the definition of the type and of every type in it. Two endpoints
+with one type name and different hashes have different versions of the type. A Swift type
+has its own in `typeInfo.typeHash` or `typeInfo.serviceTypeHash`.
+
+A hash is `nil` when the node does not announce it, or when the transport does not read it:
+
+| | Wire Zenoh | Wire DDS | RCL |
+|---|---|---|---|
+| Topics | Jazzy and later | Jazzy and later | Jazzy and later |
+| Services | Jazzy and later | Lyrical and later | never |
+
+Over DDS a node on Jazzy or Kilted announces the hashes of a service's request and response
+only, and the hash of the service cannot be computed from those two.
+
+## Polling both graphs
 
 An app that polls more than the published topics polls ``ROS2Context/graph()`` alone: a
 second poll of ``ROS2Context/topicGraph()`` tells it nothing more. On wire Zenoh the router answers

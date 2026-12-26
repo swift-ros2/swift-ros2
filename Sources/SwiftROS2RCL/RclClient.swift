@@ -33,7 +33,8 @@ private func rclGraphEndpointCallbackBridge(
     reliability: Int32,
     durability: Int32,
     nodeName: UnsafePointer<CChar>?,
-    nodeNamespace: UnsafePointer<CChar>?
+    nodeNamespace: UnsafePointer<CChar>?,
+    typeHash: UnsafePointer<CChar>?
 ) {
     guard let ctx, let topicName else { return }
     let collector = Unmanaged<RclGraphCollector>.fromOpaque(ctx).takeUnretainedValue()
@@ -44,7 +45,8 @@ private func rclGraphEndpointCallbackBridge(
             reliability: reliability,
             durability: durability,
             nodeName: nodeName.map { String(cString: $0) } ?? "",
-            nodeNamespace: nodeNamespace.map { String(cString: $0) } ?? ""))
+            nodeNamespace: nodeNamespace.map { String(cString: $0) } ?? "",
+            typeHash: typeHash.map { String(cString: $0) }))
 }
 
 /// Collects the service servers `crcl_graph_service_servers` reports, as

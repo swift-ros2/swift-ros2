@@ -24,6 +24,8 @@ package struct GraphTopicEndpoint: Sendable, Equatable, Hashable {
     package let nodeName: String
     /// The absolute namespace of the node, `/` for the root namespace.
     package let nodeNamespace: String
+    /// The type hash (`RIHS01_…`) the endpoint announces, or `nil` for none.
+    package let typeHash: String?
 
     package init(
         topicName: String,
@@ -31,7 +33,8 @@ package struct GraphTopicEndpoint: Sendable, Equatable, Hashable {
         reliability: TransportQoS.Reliability,
         durability: TransportQoS.Durability,
         nodeName: String,
-        nodeNamespace: String
+        nodeNamespace: String,
+        typeHash: String? = nil
     ) {
         self.topicName = topicName
         self.typeName = typeName
@@ -39,6 +42,7 @@ package struct GraphTopicEndpoint: Sendable, Equatable, Hashable {
         self.durability = durability
         self.nodeName = nodeName
         self.nodeNamespace = nodeNamespace
+        self.typeHash = typeHash
     }
 }
 
@@ -52,12 +56,18 @@ package struct GraphServiceServer: Sendable, Equatable, Hashable {
     package let nodeName: String
     /// The absolute namespace of the node, `/` for the root namespace.
     package let nodeNamespace: String
+    /// The hash of the service type (`RIHS01_…`), or `nil` when the transport does not learn
+    /// it. Never the hash of the request or the response.
+    package let typeHash: String?
 
-    package init(serviceName: String, typeName: String, nodeName: String, nodeNamespace: String) {
+    package init(
+        serviceName: String, typeName: String, nodeName: String, nodeNamespace: String, typeHash: String? = nil
+    ) {
         self.serviceName = serviceName
         self.typeName = typeName
         self.nodeName = nodeName
         self.nodeNamespace = nodeNamespace
+        self.typeHash = typeHash
     }
 }
 

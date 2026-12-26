@@ -186,15 +186,17 @@ sends it nothing. The other transports match by type name alone.
 (`Sources/SwiftROS2Transport/TopicGraphSession.swift`), as `ROS2Node` does for
 `NodeScopedSession`, and throw `TransportError.unsupportedFeature` when the cast
 fails. A session returns flat lists: `GraphTopicEndpoint` values (ROS topic
-name, ROS type, reliability, durability, node name and namespace) for the
+name, ROS type, reliability, durability, node name and namespace, type hash) for the
 publishers and for the subscriptions, and `GraphServiceServer` values (ROS service
-name, ROS type, node name and namespace), all in one `GraphSnapshot` for
+name, ROS type, node name and namespace, type hash), all in one `GraphSnapshot` for
 `graph()`; the umbrella groups them by name and type, maps the QoS to the public
 enums and sorts, once for every transport. Each transport maps a durability it
 cannot read as TRANSIENT_LOCAL to volatile, and a reliability it can read neither
 way to the side that promises less: best effort for a publisher, which offers it,
 and reliable for a subscription, which asks for it. It keeps an endpoint it cannot attribute with `_NODE_NAME_UNKNOWN_` /
-`_NODE_NAMESPACE_UNKNOWN_`.
+`_NODE_NAMESPACE_UNKNOWN_`. A type hash the transport does not learn is nil, never one
+that stands for something else: the reply writer of a service announces the hash of the
+response, which is not the service's.
 
 `ROS2Graph` grows by new lists and by computed views of the lists it has; the
 fields and initializers of a released version stay, and hidden names stay in the
@@ -202,17 +204,19 @@ lists. An action list, for example, is a view: rcl_action derives an action's
 servers from the publishers of its `_action/feedback` topic and its clients from
 the subscriptions to it.
 
-The names and types are checked beside real ROS 2 nodes: `Scripts/host-graph/check.sh`
+The names, types and hashes are checked beside real ROS 2 nodes: `Scripts/host-graph/check.sh`
 runs the nodes of `Scripts/graph-tokens/graph_node.py`, writes down what the
 `ros2` command line says of them, and `HostGraphTests` compares it with `graph()`
-(CI: over all three RMWs of a Jazzy host, and on Linux RCL).
+(CI: over all three RMWs of a Jazzy and of a Lyrical host, and on Linux RCL). The hash
+of a service comes from the JSON that rosidl installs beside its definition.
 
 - **Wire Zenoh** (`ZenohTransportSession+Graph.swift`,
   `Internal/ZenohGraphQueries.swift`). One liveliness query per call on
   `@ros2_lv/<domain>/*/*/*/MP/**`, answered by the router, merged with the
   session's own `MP` tokens (kept while their handles live) and parsed by
   `ZenohWireCodec.parsePublisherToken(_:)`, which demangles the names and turns
-  the DDS type name into the ROS one (`TypeNameConverter.toROSTypeName`).
+  the DDS type name into the ROS one (`TypeNameConverter.toROSTypeName`). The hash
+  is a field of the token; Humble writes `TypeHashNotSupported` there.
   `graph()` asks for `@ros2_lv/<domain>/**` instead, the tokens of every kind in
   one answer, and takes the publishers from `MP`, the subscriptions from `MS` and
   the servers from `SS`. The two have a `ZenohGraphQueries` each, so that a call never joins a query that
@@ -234,7 +238,10 @@ runs the nodes of `Scripts/graph-tokens/graph_node.py`, writes down what the
   session's participant; each call reads their alive instances with loaned samples (and takes the
   disposed ones) on the session's serial queue `swift-ros2.graph.dds`. Only `rt/`
   topics are listed as topics; `graph()` reads a service server from the writer of
-  its reply topic (`rr/…Reply`), in the same read. Endpoints are attributed to nodes through the
+  its reply topic (`rr/…Reply`), in the same read. The hash is in the endpoint's
+  USER_DATA, a list of `key=value;` entries in an order that differs by rmw:
+  `typehash` for a message type, from Jazzy on, and `sertypehash` for a service
+  type, from Lyrical on (`DDSWireCodec`). Endpoints are attributed to nodes through the
   `ros_discovery_info` records the session reads from `open()`
   (`DDSDiscoveryInfoCache`, 16- and 24-byte gids, pruned to the participants
   still present), and those of this process's wire DDS sessions directly
@@ -251,7 +258,9 @@ runs the nodes of `Scripts/graph-tokens/graph_node.py`, writes down what the
   subscription. `graph()` also runs `crcl_graph_subscriptions`, the same with
   `rcl_get_subscriptions_info_by_topic`, and `crcl_graph_service_servers`:
   `rcl_get_service_names_and_types_by_node` for every node of
-  `rcl_get_node_names`, because rcl has no call that lists a service's servers.
+  `rcl_get_node_names`, because the rcl of Jazzy has no call that lists a service's
+  servers. That call gives no hash, so a service's is nil here; Lyrical's
+  `rcl_get_servers_info_by_service` would give it.
 
 None of the three reads blocks a thread of the Swift concurrency cooperative
 pool: the wire Zenoh call suspends on a continuation that the query's callbacks

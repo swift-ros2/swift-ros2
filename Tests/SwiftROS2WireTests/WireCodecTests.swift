@@ -254,6 +254,26 @@ final class WireCodecTests: XCTestCase {
         XCTAssertNil(codec.userDataString(typeHash: ""))
     }
 
+    func testDDSUserDataIsReadBack() {
+        func topic(_ text: String) -> String? { DDSWireCodec.typeHash(inUserData: Array(text.utf8)) }
+        func service(_ text: String) -> String? { DDSWireCodec.serviceTypeHash(inUserData: Array(text.utf8)) }
+        XCTAssertEqual(topic(DDSWireCodec().userDataString(typeHash: "RIHS01_abc") ?? ""), "RIHS01_abc")
+        // `sertypehash` ends in `typehash`: only the whole key counts, wherever it stands.
+        for text in ["sertypehash=RIHS01_5e;typehash=RIHS01_3c;", "typehash=RIHS01_3c;sertypehash=RIHS01_5e;"] {
+            XCTAssertEqual(topic(text), "RIHS01_3c")
+            XCTAssertEqual(service(text), "RIHS01_5e")
+        }
+        XCTAssertNil(topic("serviceid= 1.10.25;sertypehash=RIHS01_5e;"))
+        // What an endpoint without a type hash, another version of the hash or another program gives.
+        let without = [
+            "", ";;", "typehash=;", "typehash", "typehash=INVALID;", "typehash=RIHS02_3c;", "xtypehash=RIHS01_1;",
+        ]
+        for text in without {
+            XCTAssertNil(topic(text), text)
+        }
+        XCTAssertNil(DDSWireCodec.typeHash(inUserData: [0xFF, 0x00, 0x3B, 0x80]))
+    }
+
     // MARK: - ROS2Distro
 
     /// The wire facts SwiftROS2Wire adds to `ROS2Distro` (the enum's own schema facts are tested in

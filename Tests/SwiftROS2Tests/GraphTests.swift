@@ -56,6 +56,30 @@ final class GraphTests: XCTestCase {
         await ctx.shutdown()
     }
 
+    /// Two versions of one type stay one entry, and each endpoint says which one it has.
+    func testEveryEndpointKeepsItsTypeHash() async throws {
+        func endpoint(_ topic: String, _ typeHash: String?) -> GraphTopicEndpoint {
+            GraphTopicEndpoint(
+                topicName: topic, typeName: "a_msgs/msg/State", reliability: .reliable, durability: .volatile,
+                nodeName: "n", nodeNamespace: "/", typeHash: typeHash)
+        }
+        let session = MockTopicGraphSession()
+        session.endpoints = [endpoint("/state", "RIHS01_2"), endpoint("/state", nil), endpoint("/state", "RIHS01_1")]
+        session.subscriptions = [endpoint("/command", "RIHS01_3")]
+        session.serviceServers = ["RIHS01_5", "RIHS01_4"].map {
+            GraphServiceServer(
+                serviceName: "/set", typeName: "a_msgs/srv/Set", nodeName: "n", nodeNamespace: "/", typeHash: $0)
+        }
+        let ctx = try await context(session)
+
+        let graph = try await ctx.graph()
+
+        XCTAssertEqual(graph.topics.map { $0.publishers.map(\.typeHash) }, [[nil, "RIHS01_1", "RIHS01_2"]])
+        XCTAssertEqual(graph.subscribedTopics.map { $0.subscribers.map(\.typeHash) }, [["RIHS01_3"]])
+        XCTAssertEqual(graph.services.map { $0.servers.map(\.typeHash) }, [["RIHS01_4", "RIHS01_5"]])
+        await ctx.shutdown()
+    }
+
     func testGroupsSubscriptionsByNameAndTypeAndSorts() async throws {
         func subscription(
             _ topic: String, type: String = "geometry_msgs/msg/PoseWithCovarianceStamped", node: String,
