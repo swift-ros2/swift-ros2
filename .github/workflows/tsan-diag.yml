@@ -19,5 +19,5 @@ jobs:
         with:
           submodules: recursive
       - run: sudo xcode-select -switch /Applications/Xcode_26.4.1.app
-      - run: swift build --build-tests 2>&1 | tail -3
+      - run: set -o pipefail; swift build --build-tests > b.log 2>&1 || { grep -A6 "error:" b.log | head -60; exit 1; }
       - run: bash .github/diag/run.sh

@@ -1,5 +1,6 @@
 #if canImport(Darwin)
     import Darwin
+    import Foundation
     import XCTest
 
     /// Throwaway: does a multicast packet to oneself arrive, and how does that change with the age of the process?
@@ -74,7 +75,7 @@
                 print("### probe \(t) s: multicast \(send(group, 27401, mc)); unicast \(send(me, 27411, uc))")
                 usleep(i < 8 ? 10_000 : 400_000)
             }
-            fflush(stdout)
+            fflush(nil)
             close(mc)
             close(uc)
             close(out)
