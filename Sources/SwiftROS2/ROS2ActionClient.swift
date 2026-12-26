@@ -164,6 +164,12 @@ public final class ROS2ActionClient<A: ROS2Action>: @unchecked Sendable, NodeEnt
             if ack.returnCode != 0 {
                 throw ActionError.cancelRejected(reason: CancelRejection(returnCode: ack.returnCode))
             }
+            // ERROR_NONE alone does not say the goal is canceling: rclpy keeps that code when its
+            // cancel callback refuses and only leaves the goal out of `goals_canceling`, where
+            // rclcpp answers ERROR_REJECTED. The list decides.
+            guard ack.goalsCanceling.contains(where: { $0.uuid == goalIdBytes }) else {
+                throw ActionError.cancelRejected(reason: .rejected)
+            }
         }
         return handle
     }

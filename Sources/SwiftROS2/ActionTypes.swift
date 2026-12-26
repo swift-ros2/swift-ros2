@@ -124,7 +124,8 @@ extension ActionWrappedResult: Equatable where R: Equatable {
 ///
 /// Carried by ``ActionError/cancelRejected(reason:)``. Each case is one non-zero return code of
 /// `action_msgs/srv/CancelGoal`, so a caller can tell a goal that is already finished from one
-/// the server declined to cancel:
+/// the server declined to cancel. A server that answers `ERROR_NONE` without the goal in
+/// `goals_canceling`, as rclpy does when its cancel callback refuses, is ``rejected`` too:
 ///
 /// ```swift
 /// do {
@@ -134,8 +135,9 @@ extension ActionWrappedResult: Equatable where R: Equatable {
 /// }
 /// ```
 public enum CancelRejection: Sendable, Equatable, Hashable {
-    /// The server declined the request (`ERROR_REJECTED`, return code 1), for example because
-    /// the goal handler refused to cancel.
+    /// The server declined the request, for example because the goal handler refused to cancel:
+    /// `ERROR_REJECTED` (return code 1), or `ERROR_NONE` with the goal missing from
+    /// `goals_canceling`.
     case rejected
     /// The server does not know the goal id (`ERROR_UNKNOWN_GOAL_ID`, return code 2).
     case unknownGoal
@@ -175,8 +177,9 @@ public enum ActionError: Error, LocalizedError, Sendable {
     case acceptanceTimedOut
     case resultTimedOut
     /// The server answered a cancel request for one goal with a non-zero
-    /// `action_msgs/CancelGoal` return code, which `reason` carries. A goal that had
-    /// already finished is ``CancelRejection/goalTerminated``.
+    /// `action_msgs/CancelGoal` return code, which `reason` carries, or with `ERROR_NONE`
+    /// and without the goal among the ones it is canceling (``CancelRejection/rejected``).
+    /// A goal that had already finished is ``CancelRejection/goalTerminated``.
     case cancelRejected(reason: CancelRejection)
     case wrongSide
     case clientClosed

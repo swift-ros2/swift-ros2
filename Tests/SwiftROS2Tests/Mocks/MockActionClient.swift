@@ -15,12 +15,20 @@ final class MockActionClient: TransportActionClient, @unchecked Sendable {
         case reject
     }
 
+    /// The goals `cancelGoal` lists in `goals_canceling` when its return code is ERROR_NONE,
+    /// given the goal the request names (`nil` for a sweep).
+    typealias CancelListing = @Sendable (_ requested: [UInt8]?) -> [[UInt8]]
+
+    /// What a server that accepted the cancel lists: the goal the request names.
+    static let listsTheRequestedGoal: CancelListing = { requested in requested.map { [$0] } ?? [] }
+
     private let acceptance: Acceptance
     private let feedbackCDRs: [Data]
     private let statusUpdates: [Int8]
     private let getResultStatus: Int8
     private let getResultCDR: Data
     private let cancelReturnCode: Int8
+    private let cancelListing: CancelListing
     /// Thrown by `getResult` instead of answering, when set.
     private let getResultError: (any Error)?
 
@@ -32,11 +40,13 @@ final class MockActionClient: TransportActionClient, @unchecked Sendable {
         getResultStatus: Int8 = 4,  // succeeded
         getResultCDR: Data = Data(),
         cancelReturnCode: Int8 = 0,  // ERROR_NONE
+        cancelListing: @escaping CancelListing = MockActionClient.listsTheRequestedGoal,
         getResultError: (any Error)? = nil
     ) {
         self.name = name
         self.getResultError = getResultError
         self.cancelReturnCode = cancelReturnCode
+        self.cancelListing = cancelListing
         self.acceptance = acceptance
         self.feedbackCDRs = feedbackCDRs
         self.statusUpdates = statusUpdates
@@ -107,7 +117,12 @@ final class MockActionClient: TransportActionClient, @unchecked Sendable {
         beforeStampNanosec: UInt32?,
         timeout: Duration
     ) async throws -> CancelGoalAck {
-        return CancelGoalAck(returnCode: cancelReturnCode, goalsCanceling: [])
+        // Only ERROR_NONE comes with goals; the stamp is the one `sendGoal` accepts with.
+        let listed = cancelReturnCode == 0 ? cancelListing(goalId) : []
+        return CancelGoalAck(
+            returnCode: cancelReturnCode,
+            goalsCanceling: listed.map { (uuid: $0, stampSec: 1, stampNanosec: 2) }
+        )
     }
 
     func close() throws {
@@ -124,6 +139,7 @@ final class MockActionClient: TransportActionClient, @unchecked Sendable {
         getResultStatus: Int8 = 4,
         getResultCDR: Data = Data(),
         cancelReturnCode: Int8 = 0,
+        cancelListing: @escaping CancelListing = MockActionClient.listsTheRequestedGoal,
         getResultError: (any Error)? = nil
     ) -> MockActionClient {
         return MockActionClient(
@@ -133,6 +149,7 @@ final class MockActionClient: TransportActionClient, @unchecked Sendable {
             getResultStatus: getResultStatus,
             getResultCDR: getResultCDR,
             cancelReturnCode: cancelReturnCode,
+            cancelListing: cancelListing,
             getResultError: getResultError
         )
     }

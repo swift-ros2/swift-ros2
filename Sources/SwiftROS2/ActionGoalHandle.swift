@@ -160,7 +160,8 @@ public final class ActionGoalHandle<A: ROS2Action>: @unchecked Sendable {
 
     /// Client-side: cancel just this goal.
     ///
-    /// Returns once the server accepted the request (the goal is canceling).
+    /// Returns once the server accepted the request and lists this goal among the ones
+    /// it is canceling.
     /// Throws ``ActionError/cancelRejected(reason:)`` when the server refuses it;
     /// the reason tells a goal that had already reached a terminal state
     /// (``CancelRejection/goalTerminated``) from a refusal.
