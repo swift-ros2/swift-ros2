@@ -316,42 +316,57 @@ public final class ROS2Node: @unchecked Sendable {
         name: String,
         qos: QoSProfile = .servicesDefault
     ) async throws -> ROS2Client<S> {
-        let fullName = buildFullTopic(name)
-        let typeInfo = S.typeInfo(for: context.distro)
-        let transportQoS = qos.toTransportQoS()
-        let supportsHash = context.distro.supportsTypeHash
-        let requestHash = supportsHash ? typeInfo.requestTypeHash : nil
-        let responseHash = supportsHash ? typeInfo.responseTypeHash : nil
-        let serviceHash = supportsHash ? typeInfo.serviceTypeHash : nil
-
-        let transportClient: any TransportClient
-        if let scoped = session as? NodeScopedSession {
-            transportClient = try scoped.createServiceClient(
-                name: fullName,
-                serviceTypeName: typeInfo.serviceName,
-                requestTypeHash: requestHash,
-                responseTypeHash: responseHash,
-                serviceTypeHash: serviceHash,
-                qos: transportQoS,
-                nodeName: self.name,
-                nodeNamespace: namespace
-            )
-        } else {
-            transportClient = try session.createServiceClient(
-                name: fullName,
-                serviceTypeName: typeInfo.serviceName,
-                requestTypeHash: requestHash,
-                responseTypeHash: responseHash,
-                qos: transportQoS
-            )
-        }
-
         let client = ROS2Client<S>(
-            transport: transportClient,
-            distro: context.distro
-        )
+            transport: try makeTransportClient(name: name, typeInfo: S.typeInfo(for: context.distro), qos: qos),
+            distro: context.distro)
         append(client)
         return client
+    }
+
+    /// Creates a client that sends requests and returns responses as serialized bytes, for a
+    /// service whose type is known by name only.
+    ///
+    /// The bytes have to be messages of that type: write them, for example, from the definition
+    /// that ``typeDescription(of:typeHash:fromNode:namespace:timeout:)`` returns.
+    ///
+    /// - Parameters:
+    ///   - name: Service name (can be relative to node namespace)
+    ///   - typeName: The type of the service, as `package/srv/Name`.
+    ///   - typeHash: The hash of the service type (`RIHS01_…`), as ``ServiceInfo/Server/typeHash``
+    ///     of the server in ``ROS2Context/graph()``. On wire Zenoh, from Jazzy on, a request
+    ///     reaches a server only with the server's hash; elsewhere it changes nothing, and `nil`
+    ///     does.
+    ///   - qos: Quality of Service profile
+    /// - Throws: ``TransportError/unsupportedFeature(_:)`` on RCL, for a type whose support is
+    ///   not in the build.
+    public func createRawClient(
+        name: String, typeName: String, typeHash: String?, qos: QoSProfile = .servicesDefault
+    ) async throws -> ROS2RawClient {
+        let typeInfo = ROS2ServiceTypeInfo(
+            serviceName: typeName, requestTypeName: "\(typeName)_Request", responseTypeName: "\(typeName)_Response",
+            serviceTypeHash: typeHash)
+        let client = ROS2RawClient(
+            transport: try makeTransportClient(name: name, typeInfo: typeInfo, qos: qos), typeName: typeName)
+        append(client)
+        return client
+    }
+
+    /// A transport client that the node does not close by itself.
+    func makeTransportClient(
+        name: String, typeInfo: ROS2ServiceTypeInfo, qos: QoSProfile
+    ) throws -> any TransportClient {
+        let fullName = buildFullTopic(name)
+        let transportQoS = qos.toTransportQoS()
+        let typeInfo = context.distro.supportsTypeHash ? typeInfo : typeInfo.withoutTypeHashes
+        guard let scoped = session as? NodeScopedSession else {
+            return try session.createServiceClient(
+                name: fullName, serviceTypeName: typeInfo.serviceName, requestTypeHash: typeInfo.requestTypeHash,
+                responseTypeHash: typeInfo.responseTypeHash, qos: transportQoS)
+        }
+        return try scoped.createServiceClient(
+            name: fullName, serviceTypeName: typeInfo.serviceName, requestTypeHash: typeInfo.requestTypeHash,
+            responseTypeHash: typeInfo.responseTypeHash, serviceTypeHash: typeInfo.serviceTypeHash,
+            qos: transportQoS, nodeName: self.name, nodeNamespace: namespace)
     }
 
     // MARK: - Action

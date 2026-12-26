@@ -594,11 +594,11 @@ jobs:
           export ROS2_RCL_PREFIX="$HOME/ros2_overlay/install:/opt/ros/jazzy"
           export PKG_CONFIG_PATH="/opt/ros/jazzy/lib/$(uname -m)-linux-gnu/pkgconfig:${PKG_CONFIG_PATH:-}"
           timeout -k 10 300 Scripts/host-graph/check.sh rmw_cyclonedds_cpp \
-            bash -c 'for c in HostSubscriptionTests HostGraphTests; do swift test --skip-build --filter $c; done' \
+            bash -c 'for c in HostSubscriptionTests HostTypeTests HostGraphTests; do swift test --skip-build --filter $c; done' \
             2>&1 | tee /tmp/host-graph.log || true
           # A skipped test is a success for XCTest, so the tests have to have passed.
           for test in testALargeLatchedMessageArrives testMessagesOfTypesKnownByNameArrive \
-            testTheGraphIsWhatTheCommandLineSays; do
+            testACallWithBytes testTheGraphIsWhatTheCommandLineSays; do
             grep -q "$test' passed" /tmp/host-graph.log || { echo "::error::$test did not pass on rcl"; exit 1; }
           done
 

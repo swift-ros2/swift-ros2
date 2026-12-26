@@ -10,6 +10,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Added
 
 - **Type hashes in the graph.** Every endpoint of `ROS2Context.graph()` and `topicGraph()` carries the RIHS01 hash of its type: `EndpointQoS.typeHash` for a publisher or a subscription, `ServiceInfo.Server.typeHash` for the type of a service. An app tells versions of one type apart by it, and it is what a node's `get_type_description` service asks for. Topics have it from Jazzy on, over wire Zenoh, wire DDS and RCL. Services have it from Jazzy on over wire Zenoh and from Lyrical on over wire DDS, because a Jazzy or Kilted node announces the hashes of the request and the response only; on RCL it is `nil`. Humble has no type hashes. `HostGraphTests` compares the hashes with those of real Jazzy and Lyrical nodes over three RMWs. The initializers without `typeHash:` stay.
+- **Asking a node what a type is.** `ROS2Node.typeDescription(of:typeHash:fromNode:namespace:timeout:)` calls the `get_type_description` service that nodes have from Jazzy on and returns the definition of a type with its source text. `SwiftROS2Dynamic` of swift-ros2-rosidl 1.5.0 makes a type of it that reads and writes messages. On wire Zenoh, and on wire DDS for nodes on `rmw_cyclonedds_cpp`; not on RCL.
+- **Raw service clients.** `ROS2Node.createRawClient(name:typeName:typeHash:qos:)` calls a service by the name of its type: `ROS2RawClient.call(_:timeout:)` takes the request and returns the response as CDR bytes. For services whose type an app has no Swift code for. On RCL only for the bundled types.
+- **swift-ros2-rosidl 1.5.0 is the minimum**, for the messages of `type_description_interfaces`. `import SwiftROS2` does not re-export them, because names such as `KeyValue` are also in other packages; `import TypeDescriptionInterfaces` names them.
 
 ### Fixed
 
