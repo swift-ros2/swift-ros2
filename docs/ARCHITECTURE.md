@@ -179,6 +179,21 @@ subscription with a hash of zeros: a liveliness token has no wildcards, and rmw_
 rejects one without a hash, after which a Lyrical publisher of a type with a `uint8[]`
 sends it nothing. The other transports match by type name alone.
 
+## Types known by name only
+
+`ROS2RawClient` (`RawClient.swift`) is the client `ROS2Client` is built on: it hands the
+transport CDR bytes and maps its errors, and `ROS2Client` adds the encoding. A client that
+is created by names has no hashes of the request and the response, only the one of the
+service: wire Zenoh keys the service with it, wire DDS leaves `typehash` out of the USER_DATA of
+its endpoints, and rcl takes the type from the marshal registry or throws.
+
+`ROS2Node.typeDescription` (`TypeDescription.swift`) is one call of a node's
+`get_type_description`. Its client is not one of the node's entities: it is closed when the
+answer is there. The umbrella returns the answer as it is and does not depend on
+`SwiftROS2Dynamic`, which only the apps that read such types need. `HostTypeTests` ask the nodes
+of `Scripts/host-graph/check.sh` for the types of all their topics, services and actions, and
+read a message and call a service with nothing but the answers.
+
 ## Graph
 
 `ROS2Context.graph()` (`Sources/SwiftROS2/Graph.swift`) and `topicGraph()`

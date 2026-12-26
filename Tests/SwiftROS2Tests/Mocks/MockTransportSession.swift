@@ -99,6 +99,8 @@ class MockTransportSession: TransportSession, @unchecked Sendable {
     var closedCount: Int { synchronized { _closedCount } }
     var registeredNodes: [(name: String, namespace: String)] { synchronized { _registeredNodes } }
     var unregisteredNodes: [(name: String, namespace: String)] { synchronized { _unregisteredNodes } }
+    /// Every service client created, in creation order.
+    var clients: [MockTransportServiceClient] { synchronized { _clients } }
     /// The type name and hashes of every service server and client created, in creation order.
     var serviceEndpoints: [MockServiceEndpoint] { synchronized { _serviceEndpoints } }
 

@@ -57,6 +57,26 @@ try await cli.waitForService(timeout: .seconds(5))
 let resp = try await cli.call(.init(), timeout: .seconds(5))
 ```
 
+`createRawClient` (3.5 and later) calls a service by the name of its type, for a type the app has no Swift code for: the request and the response are CDR bytes with their encapsulation header. On wire Zenoh, from Jazzy on, the request reaches a server only with the server's type hash, which [`graph()`](#graph) lists.
+
+```swift
+let start = try await node.createRawClient(
+    name: "/dock/start", typeName: service.typeName, typeHash: service.servers[0].typeHash)
+let response = try await start.call(request, timeout: .seconds(5))   // Data in, Data out
+```
+
+### Types an app has no code for
+
+From Jazzy on, a node answers what the types of its topics and services are. `ROS2Node.typeDescription(of:typeHash:fromNode:namespace:timeout:)` (3.5 and later) asks it:
+
+```swift
+// With `topic` and `publisher` from `graph()`:
+let answer = try await node.typeDescription(
+    of: topic.typeName, typeHash: hash, fromNode: publisher.nodeName, namespace: publisher.nodeNamespace)
+```
+
+`DynamicMessageType(answer.typeDescription, sources: answer.typeSources)`, of the `SwiftROS2Dynamic` product of swift-ros2-rosidl, makes a type of the answer that reads what a raw subscription delivers and writes what a raw client sends. On wire DDS only a node on `rmw_cyclonedds_cpp` can be asked, as with every service. RCL cannot ask.
+
 ### Subscription delivery
 
 A subscription delivers either every message or only the newest one (3.1 and later). `createSubscription(_:topic:qos:)` is unchanged and delivers every message: `messages` buffers the newest 100, and a handler set with `onMessage(_:)` runs on the transport's receive thread. For large messages or slow handlers (images, point clouds, maps), pass `delivery: .latestOnly`:
