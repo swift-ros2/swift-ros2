@@ -80,4 +80,13 @@ final class DiscoveryConfigXMLTests: XCTestCase {
         XCTAssertFalse(xml!.contains("<Peer "))
         XCTAssertFalse(xml!.contains("EnableTopicDiscoveryEndpoints"))
     }
+
+    /// With more than one receive thread CycloneDDS 0.10 stops a domain with a packet to
+    /// itself, and deleting the domain hangs where that packet does not arrive.
+    func testEveryXMLAsksForOneReceiveThread() throws {
+        for peers in [[], ["192.168.1.85:7400"]] {
+            let xml = try XCTUnwrap(buildXML(peers: peers, interface: nil))
+            XCTAssertTrue(xml.contains("<MultipleReceiveThreads>false</MultipleReceiveThreads>"), xml)
+        }
+    }
 }
