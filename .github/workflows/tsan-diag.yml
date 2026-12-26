@@ -1,0 +1,23 @@
+# Throwaway: finds out why "Thread Sanitizer (macOS)" does not end. Never merged.
+name: TSan diagnosis
+on:
+  push:
+    branches: [youtalk/project-thread-46fnwj-tsan-diag]
+concurrency:
+  group: tsan-diag
+  cancel-in-progress: true
+permissions:
+  contents: read
+jobs:
+  diagnose:
+    runs-on: macos-26
+    timeout-minutes: 25
+    env:
+      SWIFT_ROS2_DISABLE_RCL: "1"
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+      - run: sudo xcode-select -switch /Applications/Xcode_26.4.1.app
+      - run: swift build --build-tests --sanitize=thread 2>&1 | tail -3
+      - run: bash .github/diag/run.sh
