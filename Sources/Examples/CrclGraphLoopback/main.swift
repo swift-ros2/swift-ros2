@@ -17,9 +17,9 @@
 // its graph() calls go
 // through the session's internal graph node, the context's only node. The
 // observer polls until every expected topic, subscription and service is listed,
-// then asserts the names, ROS types, QoS and owning node, that the hidden action
-// topics and services are listed, that the service without a server is not, and
-// that the graph node owns no publisher, no subscription and no server. Whether /rosout and /parameter_events
+// then asserts the names, ROS types with their hashes, QoS and owning node, that the
+// hidden action topics and services are listed, that the service without a server is
+// not, and that the graph node owns no publisher, no subscription and no server. Whether /rosout and /parameter_events
 // appear is printed, not asserted. Then the latest-only check runs on real rcl
 // (see below), then the publisher context shuts down and the observer polls
 // until its topics are gone.
@@ -139,7 +139,8 @@ let expectedSubscribedTopics: [SubscribedTopicInfo] = [
         name: name, typeName: "std_msgs/msg/String",
         subscribers: [
             EndpointQoS(
-                reliability: reliability, durability: durability, nodeName: "graph_pub", nodeNamespace: "/graph_ns")
+                reliability: reliability, durability: durability, nodeName: "graph_pub", nodeNamespace: "/graph_ns",
+                typeHash: SwiftROS2TestFixtures.StringMsg.typeInfo.typeHash)
         ])
 }
 
@@ -204,14 +205,20 @@ func expect(_ name: String, type: String, _ qos: EndpointQoS) {
 
 expect(
     mapTopic, type: "std_msgs/msg/String",
-    EndpointQoS(reliability: .reliable, durability: .transientLocal, nodeName: "graph_pub", nodeNamespace: "/graph_ns"))
+    EndpointQoS(
+        reliability: .reliable, durability: .transientLocal, nodeName: "graph_pub", nodeNamespace: "/graph_ns",
+        typeHash: SwiftROS2TestFixtures.StringMsg.typeInfo.typeHash))
 expect(
     scanTopic, type: "sensor_msgs/msg/Imu",
-    EndpointQoS(reliability: .bestEffort, durability: .volatile, nodeName: "graph_pub", nodeNamespace: "/graph_ns"))
+    EndpointQoS(
+        reliability: .bestEffort, durability: .volatile, nodeName: "graph_pub", nodeNamespace: "/graph_ns",
+        typeHash: Imu.typeInfo.typeHash))
 // rcl_action's status topic is reliable and transient-local.
 expect(
     statusTopic, type: "action_msgs/msg/GoalStatusArray",
-    EndpointQoS(reliability: .reliable, durability: .transientLocal, nodeName: "graph_pub", nodeNamespace: "/graph_ns"))
+    EndpointQoS(
+        reliability: .reliable, durability: .transientLocal, nodeName: "graph_pub", nodeNamespace: "/graph_ns",
+        typeHash: GoalStatusArray.typeInfo.typeHash))
 let feedback = topic(feedbackTopic)
 guard feedback.typeName == "example_interfaces/action/Fibonacci_FeedbackMessage" else {
     fail("\(feedbackTopic) has type \(feedback.typeName)")
