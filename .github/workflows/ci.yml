@@ -441,11 +441,13 @@ jobs:
 
   # The latest-only mailbox and drain, the wire Zenoh graph single flight, and the DDS
   # bridge's reader teardown and discovery reads under Thread Sanitizer. `halt_on_error`
-  # turns any report into a failed run.
+  # turns any report into a failed run. The time limit ends a run that hangs: these jobs
+  # take a few minutes, and a hung one keeps its runner for six hours otherwise.
   tsan-macos:
     name: Thread Sanitizer (macOS)
     needs: [lint-swift-format]
     runs-on: macos-26
+    timeout-minutes: 20
     env:
       SWIFT_ROS2_DISABLE_RCL: "1"
       TSAN_OPTIONS: halt_on_error=1
@@ -464,6 +466,7 @@ jobs:
     name: Thread Sanitizer (Ubuntu 24.04 x86_64 + ROS 2 jazzy)
     needs: [lint-swift-format]
     runs-on: ubuntu-24.04
+    timeout-minutes: 20
     env:
       TSAN_OPTIONS: halt_on_error=1
     steps:
