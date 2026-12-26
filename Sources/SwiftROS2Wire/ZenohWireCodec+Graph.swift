@@ -79,7 +79,8 @@ package struct ZenohEntityToken: Sendable, Equatable {
             reliability: endpoint.reliability,
             durability: endpoint.durability,
             nodeName: nodeName,
-            nodeNamespace: nodeNamespace
+            nodeNamespace: nodeNamespace,
+            typeHash: endpoint.typeHash
         )
     }
 }
@@ -99,6 +100,8 @@ package struct ZenohTopicTokenInfo: Sendable, Equatable {
     package let nodeName: String
     /// The absolute namespace of that node, `/` for the root namespace.
     package let nodeNamespace: String
+    /// As ``ZenohEntityToken/Endpoint/typeHash``.
+    package let typeHash: String?
 
     package init(
         topicName: String,
@@ -106,7 +109,8 @@ package struct ZenohTopicTokenInfo: Sendable, Equatable {
         reliability: QoSPolicy.Reliability,
         durability: QoSPolicy.Durability,
         nodeName: String,
-        nodeNamespace: String
+        nodeNamespace: String,
+        typeHash: String? = nil
     ) {
         self.topicName = topicName
         self.typeName = typeName
@@ -114,6 +118,7 @@ package struct ZenohTopicTokenInfo: Sendable, Equatable {
         self.durability = durability
         self.nodeName = nodeName
         self.nodeNamespace = nodeNamespace
+        self.typeHash = typeHash
     }
 }
 

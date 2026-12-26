@@ -94,7 +94,7 @@ final class ZenohTopicGraphTests: XCTestCase {
             [
                 GraphTopicEndpoint(
                     topicName: "/chatter", typeName: "std_msgs/msg/String", reliability: .reliable,
-                    durability: .volatile, nodeName: "talker", nodeNamespace: "/"),
+                    durability: .volatile, nodeName: "talker", nodeNamespace: "/", typeHash: "RIHS01_00"),
                 GraphTopicEndpoint(
                     topicName: "/gt/map", typeName: "nav_msgs/msg/OccupancyGrid", reliability: .reliable,
                     durability: .transientLocal, nodeName: "map_server", nodeNamespace: "/gt"),
@@ -266,7 +266,7 @@ final class ZenohTopicGraphTests: XCTestCase {
             [
                 remoteChatter, remoteDock,
                 "@ros2_lv/0/bb22/3/3/NN/%/%gt/base",
-                "@ros2_lv/0/cc/1/2/MS/%/%/n/%cmd/std_msgs::msg::dds_::String_/2:1:,10:,:,:,,/backends:cpu:",
+                "@ros2_lv/0/cc/1/2/MS/%/%/n/%cmd/std_msgs::msg::dds_::String_/RIHS01_11/2:1:,10:,:,:,,/backends:cpu:",
                 "@ros2_lv/0/cc/1/3/SC/%/%/n/%gt%undock/std_srvs::srv::dds_::Trigger_/::,10:,:,:,,",
                 "@ros2_lv/0/cc/1/4/SS/%/%/n/%broken/std_srvs::srv::dds_::Trigger_/garbage",
             ].map { $0.replacingOccurrences(of: "@ros2_lv/0/", with: "@ros2_lv/7/") } + [remoteMap]
@@ -280,14 +280,15 @@ final class ZenohTopicGraphTests: XCTestCase {
             [
                 GraphTopicEndpoint(
                     topicName: "/cmd", typeName: "std_msgs/msg/String", reliability: .bestEffort,
-                    durability: .transientLocal, nodeName: "n", nodeNamespace: "/")
+                    durability: .transientLocal, nodeName: "n", nodeNamespace: "/", typeHash: "RIHS01_11")
             ])
         // Neither the client of /gt/undock nor the token that does not parse.
         XCTAssertEqual(
             graph.serviceServers,
             [
                 GraphServiceServer(
-                    serviceName: "/gt/dock", typeName: "std_srvs/srv/Trigger", nodeName: "base", nodeNamespace: "/gt")
+                    serviceName: "/gt/dock", typeName: "std_srvs/srv/Trigger", nodeName: "base", nodeNamespace: "/gt",
+                    typeHash: "RIHS01_00")
             ])
         let publishers = try await session.publisherEndpoints()
         XCTAssertEqual(publishers, graph.publishers)

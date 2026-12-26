@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- **Type hashes in the graph.** Every endpoint of `ROS2Context.graph()` and `topicGraph()` carries the RIHS01 hash of its type: `EndpointQoS.typeHash` for a publisher or a subscription, `ServiceInfo.Server.typeHash` for the type of a service. An app tells versions of one type apart by it, and it is what a node's `get_type_description` service asks for. Topics have it from Jazzy on, over wire Zenoh, wire DDS and RCL. Services have it from Jazzy on over wire Zenoh and from Lyrical on over wire DDS, because a Jazzy or Kilted node announces the hashes of the request and the response only; on RCL it is `nil`. Humble has no type hashes. `HostGraphTests` compares the hashes with those of real Jazzy and Lyrical nodes over three RMWs. The initializers without `typeHash:` stay.
+
 ### Fixed
 
 - **`ActionGoalHandle.cancel()` reports a cancel that an rclpy server refused.** rclpy does not set a return code when its cancel callback refuses: it answers `ERROR_NONE` and leaves the goal out of `goals_canceling`, where rclcpp, and so Nav2, answers `ERROR_REJECTED`. `cancel()` read only the code, returned as if the goal were canceling, and the caller waited for a goal that went on. It now throws `ActionError.cancelRejected(reason: .rejected)` when the answer is `ERROR_NONE` without the goal in the list. No public declaration changes; `ROS2ActionClient.cancelGoals(beforeStamp:)` already returned the list and is unchanged.

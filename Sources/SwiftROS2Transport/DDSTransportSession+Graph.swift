@@ -94,7 +94,8 @@ extension DDSTransportSession: TopicGraphSession {
                 reliability: reliability,
                 durability: endpoint.durability.isTransientLocalOrStronger ? .transientLocal : .volatile,
                 nodeName: node?.name ?? GraphTopicEndpoint.unknownNodeName,
-                nodeNamespace: node?.namespace ?? GraphTopicEndpoint.unknownNodeNamespace)
+                nodeNamespace: node?.namespace ?? GraphTopicEndpoint.unknownNodeNamespace,
+                typeHash: DDSWireCodec.typeHash(inUserData: endpoint.userData))
         }
     }
 
@@ -111,7 +112,8 @@ extension DDSTransportSession: TopicGraphSession {
                 serviceName: name,
                 typeName: TypeNameConverter.toROSServiceTypeName(ddsResponseTypeName: publication.typeName),
                 nodeName: node?.name ?? GraphTopicEndpoint.unknownNodeName,
-                nodeNamespace: node?.namespace ?? GraphTopicEndpoint.unknownNodeNamespace)
+                nodeNamespace: node?.namespace ?? GraphTopicEndpoint.unknownNodeNamespace,
+                typeHash: DDSWireCodec.serviceTypeHash(inUserData: publication.userData))
         }
     }
 }

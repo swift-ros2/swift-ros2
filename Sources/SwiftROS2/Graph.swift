@@ -36,12 +36,25 @@ public struct ServiceInfo: Sendable, Equatable {
         /// The absolute namespace of that node (`/` for the root namespace), or
         /// `_NODE_NAMESPACE_UNKNOWN_` when the transport cannot attribute the server.
         public let nodeNamespace: String
+        /// The hash of the service type's definition on that node (`RIHS01_` and 64
+        /// hexadecimal digits), or `nil` when the transport does not learn it.
+        ///
+        /// Wire Zenoh knows it from Jazzy on. Over DDS a node announces it from Lyrical on:
+        /// on Jazzy and Kilted only the hashes of the request and the response are announced,
+        /// which say nothing of the service's. RCL does not report it.
+        public let typeHash: String?
 
         /// Creates a server description, for tests and for callers that build a graph
         /// themselves.
         public init(nodeName: String, nodeNamespace: String) {
+            self.init(nodeName: nodeName, nodeNamespace: nodeNamespace, typeHash: nil)
+        }
+
+        /// Creates a server description with the hash of the service type.
+        public init(nodeName: String, nodeNamespace: String, typeHash: String?) {
             self.nodeName = nodeName
             self.nodeNamespace = nodeNamespace
+            self.typeHash = typeHash
         }
     }
 
@@ -51,7 +64,7 @@ public struct ServiceInfo: Sendable, Equatable {
     /// types appears as two `ServiceInfo` values with the same `name`.
     public let typeName: String
     /// Every known server of `name` with type `typeName`, never empty. Sorted by node
-    /// namespace and node name.
+    /// namespace, node name and type hash.
     public let servers: [Server]
 
     /// Creates a service description, for tests and for callers that build a graph
@@ -144,8 +157,14 @@ extension ROS2Context {
         return groups.map { key, members in
             ServiceInfo(
                 name: key.name, typeName: key.typeName,
-                servers: members.map { ServiceInfo.Server(nodeName: $0.nodeName, nodeNamespace: $0.nodeNamespace) }
-                    .sorted { ($0.nodeNamespace, $0.nodeName) < ($1.nodeNamespace, $1.nodeName) })
+                servers: members.map {
+                    ServiceInfo.Server(
+                        nodeName: $0.nodeName, nodeNamespace: $0.nodeNamespace, typeHash: $0.typeHash)
+                }
+                .sorted {
+                    ($0.nodeNamespace, $0.nodeName, $0.typeHash ?? "")
+                        < ($1.nodeNamespace, $1.nodeName, $1.typeHash ?? "")
+                })
         }
         .sorted { ($0.name, $0.typeName) < ($1.name, $1.typeName) }
     }

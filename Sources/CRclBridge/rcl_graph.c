@@ -13,6 +13,7 @@
 #include <rmw/names_and_types.h>
 #include <rmw/topic_endpoint_info_array.h>
 #include <rmw/types.h>
+#include <rosidl_runtime_c/type_hash.h>
 
 #include "crcl_internal.h"
 #include "signal_mask_scope.h"
@@ -56,6 +57,23 @@ _Static_assert(
 
 static const char *or_empty(const char *s) { return s ? s : ""; }
 
+#define TYPE_HASH_PREFIX "RIHS01_"
+#define TYPE_HASH_BUFFER_SIZE (sizeof(TYPE_HASH_PREFIX) + 2 * ROSIDL_TYPE_HASH_SIZE)
+
+/// `hash` as text in `buffer`, or NULL for the zero hash of an endpoint without one.
+static const char *type_hash_text(const rosidl_type_hash_t *hash, char buffer[TYPE_HASH_BUFFER_SIZE]) {
+    static const char digits[] = "0123456789abcdef";
+    if (hash->version != 1) return NULL;
+    memcpy(buffer, TYPE_HASH_PREFIX, sizeof(TYPE_HASH_PREFIX));
+    char *out = buffer + sizeof(TYPE_HASH_PREFIX) - 1;
+    for (size_t i = 0; i < ROSIDL_TYPE_HASH_SIZE; ++i) {
+        *out++ = digits[hash->value[i] >> 4];
+        *out++ = digits[hash->value[i] & 0x0f];
+    }
+    *out = '\0';
+    return buffer;
+}
+
 /// rcl_get_publishers_info_by_topic or rcl_get_subscriptions_info_by_topic.
 typedef rcl_ret_t (*endpoints_by_topic_t)(
     const rcl_node_t *node, rcutils_allocator_t *allocator, const char *topic_name, bool no_mangle,
@@ -92,8 +110,10 @@ static int graph_endpoints(
         // endpoint carries its own type, so a name with two types reports both.
         for (size_t j = 0; j < endpoints.size; ++j) {
             const rmw_topic_endpoint_info_t *e = &endpoints.info_array[j];
+            char type_hash[TYPE_HASH_BUFFER_SIZE];
             cb(ctx, topic, or_empty(e->topic_type), (int)e->qos_profile.reliability,
-               (int)e->qos_profile.durability, or_empty(e->node_name), or_empty(e->node_namespace));
+               (int)e->qos_profile.durability, or_empty(e->node_name), or_empty(e->node_namespace),
+               type_hash_text(&e->topic_type_hash, type_hash));
         }
         if (rcl_topic_endpoint_info_array_fini(&endpoints, &alloc) != RMW_RET_OK) rcl_reset_error();
     }

@@ -47,48 +47,68 @@ final class ZenohTopicGraphIntegrationTests: XCTestCase {
         let command = try await node.createSubscription(StringMsg.self, topic: "command", qos: .reliableSensor)
         let actionClient = try await node.createActionClient(FibonacciAction.self, name: "fibonacci")
 
+        let string = StringMsg.typeInfo.typeHash
+        let status = GoalStatusArray.typeInfo.typeHash
+        let feedback = FibonacciAction.typeInfo.feedbackMessageTypeHash
+        for hash in [string, status, feedback] { XCTAssertNotNil(hash) }
         func endpoint(
-            _ reliability: QoSProfile.Reliability, _ durability: QoSProfile.Durability
+            _ reliability: QoSProfile.Reliability, _ durability: QoSProfile.Durability, _ typeHash: String?
         ) -> [EndpointQoS] {
-            [EndpointQoS(reliability: reliability, durability: durability, nodeName: "pub_node", nodeNamespace: "/gt")]
+            [
+                EndpointQoS(
+                    reliability: reliability, durability: durability, nodeName: "pub_node", nodeNamespace: "/gt",
+                    typeHash: typeHash)
+            ]
         }
         let expected = [
             TopicInfo(
-                name: "/gt/chatter", typeName: StringMsg.typeInfo.typeName, publishers: endpoint(.reliable, .volatile)),
+                name: "/gt/chatter", typeName: StringMsg.typeInfo.typeName,
+                publishers: endpoint(.reliable, .volatile, string)),
             TopicInfo(
                 name: "/gt/chatter_be", typeName: StringMsg.typeInfo.typeName,
-                publishers: endpoint(.bestEffort, .volatile)),
+                publishers: endpoint(.bestEffort, .volatile, string)),
             TopicInfo(
                 name: "/gt/fibonacci/_action/feedback", typeName: "example_interfaces/action/Fibonacci_FeedbackMessage",
-                publishers: endpoint(.reliable, .volatile)),
+                publishers: endpoint(.reliable, .volatile, feedback)),
             TopicInfo(
                 name: "/gt/fibonacci/_action/status", typeName: "action_msgs/msg/GoalStatusArray",
-                publishers: endpoint(.reliable, .transientLocal)),
+                publishers: endpoint(.reliable, .transientLocal, status)),
             TopicInfo(
                 name: "/gt/status_latched", typeName: "action_msgs/msg/GoalStatusArray",
-                publishers: endpoint(.reliable, .transientLocal)),
+                publishers: endpoint(.reliable, .transientLocal, status)),
         ]
 
-        func service(_ name: String, _ typeName: String) -> ServiceInfo {
-            ServiceInfo(name: name, typeName: typeName, servers: [.init(nodeName: "pub_node", nodeNamespace: "/gt")])
+        func service(_ name: String, _ typeName: String, _ typeHash: String?) -> ServiceInfo {
+            XCTAssertNotNil(typeHash, name)
+            return ServiceInfo(
+                name: name, typeName: typeName,
+                servers: [.init(nodeName: "pub_node", nodeNamespace: "/gt", typeHash: typeHash)])
         }
         func subscribed(
-            _ name: String, _ typeName: String, _ durability: QoSProfile.Durability = .volatile
+            _ name: String, _ typeName: String, _ typeHash: String?, _ durability: QoSProfile.Durability = .volatile
         ) -> SubscribedTopicInfo {
-            SubscribedTopicInfo(name: name, typeName: typeName, subscribers: endpoint(.reliable, durability))
+            SubscribedTopicInfo(
+                name: name, typeName: typeName, subscribers: endpoint(.reliable, durability, typeHash))
         }
         let expectedGraph = ROS2Graph(
             topics: expected,
             subscribedTopics: [
-                subscribed("/gt/command", StringMsg.typeInfo.typeName),
-                subscribed("/gt/fibonacci/_action/feedback", "example_interfaces/action/Fibonacci_FeedbackMessage"),
-                subscribed("/gt/fibonacci/_action/status", "action_msgs/msg/GoalStatusArray", .transientLocal),
+                subscribed("/gt/command", StringMsg.typeInfo.typeName, string),
+                subscribed(
+                    "/gt/fibonacci/_action/feedback", "example_interfaces/action/Fibonacci_FeedbackMessage", feedback),
+                subscribed("/gt/fibonacci/_action/status", "action_msgs/msg/GoalStatusArray", status, .transientLocal),
             ],
             services: [
-                service("/gt/fibonacci/_action/cancel_goal", "action_msgs/srv/CancelGoal"),
-                service("/gt/fibonacci/_action/get_result", "example_interfaces/action/Fibonacci_GetResult"),
-                service("/gt/fibonacci/_action/send_goal", "example_interfaces/action/Fibonacci_SendGoal"),
-                service("/gt/reset", TriggerSrv.typeInfo.serviceName),
+                service(
+                    "/gt/fibonacci/_action/cancel_goal", "action_msgs/srv/CancelGoal",
+                    CancelGoalSrv.typeInfo.serviceTypeHash),
+                service(
+                    "/gt/fibonacci/_action/get_result", "example_interfaces/action/Fibonacci_GetResult",
+                    FibonacciAction.typeInfo.getResultServiceTypeHash),
+                service(
+                    "/gt/fibonacci/_action/send_goal", "example_interfaces/action/Fibonacci_SendGoal",
+                    FibonacciAction.typeInfo.sendGoalServiceTypeHash),
+                service("/gt/reset", TriggerSrv.typeInfo.serviceName, TriggerSrv.typeInfo.serviceTypeHash),
             ])
 
         // The router learns the tokens asynchronously: poll.

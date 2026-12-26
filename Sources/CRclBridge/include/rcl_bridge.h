@@ -333,11 +333,12 @@ int crcl_action_client_destroy(crcl_action_client_t *client);
 /// `topic_name` is the absolute ROS name and `topic_type` the ROS type name
 /// (`std_msgs/msg/String`); `reliability` and `durability` are rmw's policy
 /// values (CRCL_RMW_*); `node_name` and `node_namespace` are what rmw reports,
-/// rmw's unknown-node strings for an endpoint it cannot attribute. The strings
-/// are valid only for the duration of the call — copy them.
+/// rmw's unknown-node strings for an endpoint it cannot attribute; `type_hash` is
+/// "RIHS01_…", or NULL for an endpoint that announces none. The strings are valid
+/// only for the duration of the call — copy them.
 typedef void (*crcl_graph_endpoint_callback_t)(
     void *ctx, const char *topic_name, const char *topic_type, int reliability, int durability,
-    const char *node_name, const char *node_namespace);
+    const char *node_name, const char *node_namespace, const char *type_hash);
 
 /// Report every publisher in `node`'s graph: rcl_get_topic_names_and_types
 /// (demangled ROS names; rmw leaves out service topics), then

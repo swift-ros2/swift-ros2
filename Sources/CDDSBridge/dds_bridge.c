@@ -1374,6 +1374,12 @@ static void visit_endpoint(const void* sample, void* arg) {
     if (!endpoint->topic_name || !endpoint->type_name) {
         return;
     }
+    void* user_data = NULL;
+    size_t user_data_size = 0;
+    if (!endpoint->qos || !dds_qget_userdata(endpoint->qos, &user_data, &user_data_size)) {
+        user_data = NULL;
+        user_data_size = 0;
+    }
     bridge_endpoint_info_t info = {
         .endpoint_guid = endpoint->key.v,
         .participant_guid = endpoint->participant_key.v,
@@ -1381,8 +1387,11 @@ static void visit_endpoint(const void* sample, void* arg) {
         .type_name = endpoint->type_name,
         .reliability = discovered_reliability(endpoint->qos),
         .durability = discovered_durability(endpoint->qos),
+        .user_data = user_data,
+        .user_data_size = user_data_size,
     };
     args->callback(&info, args->context);
+    dds_free(user_data);
 }
 
 static void visit_participant(const void* sample, void* arg) {

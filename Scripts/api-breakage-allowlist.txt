@@ -143,3 +143,12 @@ API breakage: struct GraphPublisherEndpoint has been removed
 API breakage: struct RclGraphPublisherRecord has been removed
 API breakage: struct ZenohPublisherTokenInfo has been removed
 API breakage: var DDSDiscoverySnapshot.publications has declared type change from [SwiftROS2Transport.DDSDiscoveredPublication] to [SwiftROS2Transport.DDSDiscoveredEndpoint]
+
+# 3.5: the endpoints of the graph carry the hash of their type, a new parameter with a
+# default. `package` initializers, listed by the digest; the public ones without the hash
+# (EndpointQoS, ServiceInfo.Server) stay.
+API breakage: constructor DDSDiscoveredEndpoint.init(endpointGUID:participantGUID:topicName:typeName:reliability:durability:) has been removed
+API breakage: constructor GraphServiceServer.init(serviceName:typeName:nodeName:nodeNamespace:) has been removed
+API breakage: constructor GraphTopicEndpoint.init(topicName:typeName:reliability:durability:nodeName:nodeNamespace:) has been removed
+API breakage: constructor RclGraphEndpointRecord.init(topicName:typeName:reliability:durability:nodeName:nodeNamespace:) has been removed
+API breakage: constructor ZenohTopicTokenInfo.init(topicName:typeName:reliability:durability:nodeName:nodeNamespace:) has been removed

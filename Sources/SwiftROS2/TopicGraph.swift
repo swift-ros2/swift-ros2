@@ -4,7 +4,8 @@
 import Foundation
 import SwiftROS2Transport
 
-/// The QoS and the owning node of one publisher or subscription in the ROS graph.
+/// The QoS, the owning node and the type's hash of one publisher or subscription in the ROS
+/// graph.
 ///
 /// The values are what the transport could observe. Of a publisher, a reliability it cannot
 /// read as RELIABLE is reported as `.bestEffort`, and a durability it cannot read as
@@ -25,6 +26,10 @@ public struct EndpointQoS: Sendable, Equatable {
     /// The absolute namespace of that node (`/` for the root namespace), or
     /// `_NODE_NAMESPACE_UNKNOWN_` when the transport cannot attribute it.
     public let nodeNamespace: String
+    /// The hash of the type's definition on that node (`RIHS01_` and 64 hexadecimal digits),
+    /// or `nil` when the endpoint announces none, as every endpoint on Humble. Two endpoints
+    /// of one type name with different hashes have different versions of the type.
+    public let typeHash: String?
 
     /// Creates an endpoint description, for tests and for callers that build a graph
     /// themselves.
@@ -34,10 +39,24 @@ public struct EndpointQoS: Sendable, Equatable {
         nodeName: String,
         nodeNamespace: String
     ) {
+        self.init(
+            reliability: reliability, durability: durability, nodeName: nodeName, nodeNamespace: nodeNamespace,
+            typeHash: nil)
+    }
+
+    /// Creates an endpoint description with the hash of its type.
+    public init(
+        reliability: QoSProfile.Reliability,
+        durability: QoSProfile.Durability,
+        nodeName: String,
+        nodeNamespace: String,
+        typeHash: String?
+    ) {
         self.reliability = reliability
         self.durability = durability
         self.nodeName = nodeName
         self.nodeNamespace = nodeNamespace
+        self.typeHash = typeHash
     }
 }
 
@@ -49,7 +68,8 @@ public struct TopicInfo: Sendable, Equatable {
     /// two types appears as two `TopicInfo` values with the same `name`.
     public let typeName: String
     /// Every known publisher of `name` with type `typeName`, never empty. Sorted by node
-    /// namespace, node name, reliability (reliable first) and durability (volatile first).
+    /// namespace, node name, reliability (reliable first), durability (volatile first) and
+    /// type hash.
     public let publishers: [EndpointQoS]
 
     /// Creates a topic description, for tests and for callers that build a graph
@@ -123,17 +143,19 @@ extension EndpointQoS {
             reliability: endpoint.reliability == .reliable ? .reliable : .bestEffort,
             durability: endpoint.durability == .transientLocal ? .transientLocal : .volatile,
             nodeName: endpoint.nodeName,
-            nodeNamespace: endpoint.nodeNamespace)
+            nodeNamespace: endpoint.nodeNamespace,
+            typeHash: endpoint.typeHash)
     }
 
     /// Node namespace, node name, then reliable before best effort, then volatile before
-    /// transient-local.
+    /// transient-local, then the type hash.
     static func graphOrder(_ lhs: EndpointQoS, _ rhs: EndpointQoS) -> Bool {
-        func rank(_ qos: EndpointQoS) -> (Int, Int) {
-            (qos.reliability == .reliable ? 0 : 1, qos.durability == .volatile ? 0 : 1)
+        func key(_ qos: EndpointQoS) -> (String, String, Int, Int, String) {
+            (
+                qos.nodeNamespace, qos.nodeName, qos.reliability == .reliable ? 0 : 1,
+                qos.durability == .volatile ? 0 : 1, qos.typeHash ?? ""
+            )
         }
-        let (lr, ld) = rank(lhs)
-        let (rr, rd) = rank(rhs)
-        return (lhs.nodeNamespace, lhs.nodeName, lr, ld) < (rhs.nodeNamespace, rhs.nodeName, rr, rd)
+        return key(lhs) < key(rhs)
     }
 }

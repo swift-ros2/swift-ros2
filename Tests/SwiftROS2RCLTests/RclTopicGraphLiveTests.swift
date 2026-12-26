@@ -71,7 +71,7 @@
                 [
                     EndpointQoS(
                         reliability: .reliable, durability: .transientLocal, nodeName: "graph_live",
-                        nodeNamespace: "/graph_live")
+                        nodeNamespace: "/graph_live", typeHash: StringMsg.typeInfo.typeHash)
                 ])
             let imu = try XCTUnwrap(graph.first { $0.name == "/graph_live/imu" }, "\(graph)")
             XCTAssertEqual(imu.typeName, "sensor_msgs/msg/Imu")
@@ -80,7 +80,7 @@
                 [
                     EndpointQoS(
                         reliability: .bestEffort, durability: .volatile, nodeName: "graph_live",
-                        nodeNamespace: "/graph_live")
+                        nodeNamespace: "/graph_live", typeHash: Imu.typeInfo.typeHash)
                 ])
             // The graph node itself publishes nothing and subscribes to nothing.
             let endpoints = graph.flatMap(\.publishers) + whole.subscribedTopics.flatMap(\.subscribers)
@@ -95,7 +95,7 @@
                     subscribers: [
                         EndpointQoS(
                             reliability: reliability, durability: durability, nodeName: "graph_live",
-                            nodeNamespace: "/graph_live")
+                            nodeNamespace: "/graph_live", typeHash: StringMsg.typeInfo.typeHash)
                     ])
             }
             XCTAssertEqual(

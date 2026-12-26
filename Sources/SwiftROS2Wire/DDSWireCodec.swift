@@ -33,6 +33,28 @@ public struct DDSWireCodec: Sendable {
         return "typehash=\(hash);"
     }
 
+    /// The hash of the message type in the USER_DATA of a discovered writer or reader, or `nil`
+    /// for none. Of a service's endpoint it is the hash of the request or the response.
+    package static func typeHash(inUserData userData: [UInt8]) -> String? {
+        hash(forKey: "typehash", in: userData)
+    }
+
+    /// The hash of the service type in the USER_DATA of a service's writer or reader. Nodes
+    /// announce it from Lyrical on; `nil` before.
+    package static func serviceTypeHash(inUserData userData: [UInt8]) -> String? {
+        hash(forKey: "sertypehash", in: userData)
+    }
+
+    /// The RIHS01 hash under `key` in USER_DATA of the form `key=value;key=value;`. The rmws
+    /// write the entries in different orders, and other DDS programs write anything at all.
+    private static func hash(forKey key: String, in userData: [UInt8]) -> String? {
+        for entry in userData.split(separator: UInt8(ascii: ";")) where entry.starts(with: (key + "=").utf8) {
+            let value = String(decoding: entry.dropFirst(key.utf8.count + 1), as: UTF8.self)
+            if value.hasPrefix("RIHS01_") { return value }
+        }
+        return nil
+    }
+
     /// Names emitted for a DDS service: paired request / reply topics + DDS type names.
     public struct ServiceTopicNames: Sendable, Equatable {
         public let requestTopic: String

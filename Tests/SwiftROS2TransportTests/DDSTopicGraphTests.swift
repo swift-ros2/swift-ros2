@@ -95,6 +95,50 @@ final class DDSTopicGraphTests: XCTestCase {
         XCTAssertEqual(graph.serviceServers.count, 3)
     }
 
+    /// The USER_DATA that real nodes gave their endpoints. A topic's is the type hash. A
+    /// service's has the hash of the response too, which is not the service's: only Lyrical
+    /// tells that one.
+    func testTypeHashesComeFromTheUserData() async throws {
+        let (session, client) = try await openSession()
+        defer { try? session.close() }
+        let participant = Self.remoteParticipant()
+        let response = "typehash=RIHS01_d0814e7f7b4880ab77e9c57426c7aa1562ab69f11eef8e2e968812f9cbd0b059;"
+        let service = "RIHS01_abe9e4bb6b41b40e6789712c00ec8871923e089af3f667a79992a428cff2da0a"
+        let id = "serviceid= 1.10.25.6.44.6f.4f.21.21.f6.89.71.0.0.0.8;"
+        let string = "RIHS01_df668c740482bbd48fb39d76a70dfd4bd59db1288021743503259e948f6b1a18"
+        func server(_ entityId: UInt32, _ name: String, _ userData: String) -> DDSDiscoveredEndpoint {
+            Self.endpoint(
+                participant, entityId, topic: "rr/\(name)Reply", type: "std_srvs::srv::dds_::SetBool_Response_",
+                userData: userData)
+        }
+        client.discoverySnapshotValue = DDSDiscoverySnapshot(
+            publications: [
+                Self.endpoint(
+                    participant, 1, topic: "rt/chatter", type: "std_msgs::msg::dds_::String_",
+                    userData: "typehash=\(string);"),
+                Self.endpoint(participant, 2, topic: "rt/humble", type: "std_msgs::msg::dds_::String_"),
+                server(3, "jazzy", id + response),
+                server(4, "lyrical_cyclonedds", id + "sertypehash=\(service);" + response),
+                server(5, "lyrical_fastrtps", response + "sertypehash=\(service);"),
+            ],
+            subscriptions: [
+                Self.endpoint(
+                    participant, 6, topic: "rt/command", type: "std_msgs::msg::dds_::String_",
+                    userData: "typehash=\(string);")
+            ],
+            participantGUIDs: [participant])
+
+        let graph = try await session.graphSnapshot()
+
+        func hashes(_ rows: [(String, String?)]) -> [String: String?] { Dictionary(uniqueKeysWithValues: rows) }
+        XCTAssertEqual(
+            hashes(graph.publishers.map { ($0.topicName, $0.typeHash) }), ["/chatter": string, "/humble": nil])
+        XCTAssertEqual(hashes(graph.subscriptions.map { ($0.topicName, $0.typeHash) }), ["/command": string])
+        XCTAssertEqual(
+            hashes(graph.serviceServers.map { ($0.serviceName, $0.typeHash) }),
+            ["/jazzy": nil, "/lyrical_cyclonedds": service, "/lyrical_fastrtps": service])
+    }
+
     /// The `rt/` readers are the subscriptions, attributed by the reader gids of their
     /// participant's record. A server's reader (`rq/…Request`) and a client's
     /// (`rr/…Reply`) are not.
@@ -661,11 +705,11 @@ final class DDSTopicGraphTests: XCTestCase {
     private static func endpoint(
         _ participant: [UInt8], _ entityId: UInt32, topic: String, type: String,
         reliability: DDSDiscoveredEndpoint.Reliability = .reliable,
-        durability: DDSDiscoveredEndpoint.Durability = .volatile
+        durability: DDSDiscoveredEndpoint.Durability = .volatile, userData: String = ""
     ) -> DDSDiscoveredEndpoint {
         DDSDiscoveredEndpoint(
             endpointGUID: guid(participant, entityId), participantGUID: participant, topicName: topic,
-            typeName: type, reliability: reliability, durability: durability)
+            typeName: type, reliability: reliability, durability: durability, userData: Array(userData.utf8))
     }
 
     private static func endpoint(

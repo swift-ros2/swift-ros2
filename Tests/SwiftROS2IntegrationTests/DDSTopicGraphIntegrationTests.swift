@@ -46,9 +46,10 @@ import XCTest
                 [
                     EndpointQoS(
                         reliability: reliability, durability: durability, nodeName: "talker",
-                        nodeNamespace: "/dds_graph")
+                        nodeNamespace: "/dds_graph", typeHash: StringMsg.typeInfo.typeHash)
                 ]
             }
+            XCTAssertNotNil(StringMsg.typeInfo.typeHash)
             let type = StringMsg.typeInfo.typeName
             let expected = [
                 TopicInfo(
