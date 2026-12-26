@@ -14,8 +14,8 @@
       "kind" : "remoteSourceControl",
       "location" : "https://github.com/swift-ros2/swift-ros2-rosidl.git",
       "state" : {
-        "revision" : "3a24a635b70040b382a70ca75090d9522582279a",
-        "version" : "1.1.0"
+        "revision" : "bbb5394b228e12d5721c9bf4b5a475d492dea6aa",
+        "version" : "1.5.0"
       }
     }
   ],
