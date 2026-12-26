@@ -10,6 +10,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Fixed
 
 - **`ActionGoalHandle.cancel()` reports a cancel that an rclpy server refused.** rclpy does not set a return code when its cancel callback refuses: it answers `ERROR_NONE` and leaves the goal out of `goals_canceling`, where rclcpp, and so Nav2, answers `ERROR_REJECTED`. `cancel()` read only the code, returned as if the goal were canceling, and the caller waited for a goal that went on. It now throws `ActionError.cancelRejected(reason: .rejected)` when the answer is `ERROR_NONE` without the goal in the list. No public declaration changes; `ROS2ActionClient.cancelGoals(beforeStamp:)` already returned the list and is unchanged.
+- **Closing a DDS domain no longer waits for a packet to itself.** CycloneDDS 0.10, which Apple builds without RCL and Linux builds on Humble and Jazzy use, stops two of its receive threads with a UDP packet that the domain sends to its own sockets. Where that packet does not arrive (a firewall, a missing Local Network permission, a virtual machine), the domain never closed, and the next session, on another domain or with changed peers or another network interface, waited forever, because the library starts again only after its last domain is gone. The domain configuration now asks for one receive thread, which waits on all sockets and on a pipe, as CycloneDDS 11 does by default. The same configuration goes to `rmw_cyclonedds_cpp` when a session sets peers or an interface.
 
 ## [3.4.0] - 2026-12-25
 

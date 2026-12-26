@@ -275,6 +275,21 @@ char* dds_bridge_build_domain_config_xml(int32_t domain_id, const bridge_discove
         return NULL;
     }
 
+    // One receive thread. CycloneDDS 0.10 gives the multicast and the unicast
+    // data socket a thread each (except on Windows), which block in recvmsg and
+    // are stopped with a packet that the domain sends to itself. Where that
+    // packet does not arrive (a firewall, a missing Local Network permission, a
+    // virtual machine), dds_delete of the domain waits forever, and so does the
+    // next dds_create_domain, which starts the library again only after its
+    // last domain is gone. The one thread waits on all sockets and on a pipe.
+    // CycloneDDS 11 has this default on every platform for the same reason.
+    if (!xml_append(&xml, &offset,
+        "    <Internal>\n"
+        "      <MultipleReceiveThreads>false</MultipleReceiveThreads>\n"
+        "    </Internal>\n")) {
+        return NULL;
+    }
+
     if (!xml_append(&xml, &offset,
         "  </Domain>\n"
         "</CycloneDDS>\n")) {
@@ -580,7 +595,12 @@ char* dds_bridge_copy_domain_config_xml(int32_t domain_id) {
 int32_t dds_bridge_test_create_raw_domain(int32_t domain_id) {
     swiftros2_signal_mask_scope_t scope;
     swiftros2_signal_mask_scope_enter(&scope);
-    dds_entity_t domain = dds_create_domain(domain_id, NULL);
+    // One receive thread, or deleting this domain can hang: see
+    // dds_bridge_build_domain_config_xml.
+    dds_entity_t domain = dds_create_domain(domain_id,
+        "<CycloneDDS xmlns=\"https://cdds.io/config\"><Domain id=\"any\"><Internal>"
+        "<MultipleReceiveThreads>false</MultipleReceiveThreads>"
+        "</Internal></Domain></CycloneDDS>");
     swiftros2_signal_mask_scope_exit(&scope);
     return domain;
 }
