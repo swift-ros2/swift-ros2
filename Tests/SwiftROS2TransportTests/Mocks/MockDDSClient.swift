@@ -198,7 +198,56 @@ final class MockDDSClient: DDSClientProtocol, @unchecked Sendable {
     // numbers of its samples, and readers that also get a related sample identity.
     private var matchedReaders: [String: [DDSDiscoveredEndpoint]] = [:]
     private var lastSequenceNumbers: [String: Int64] = [:]
-    private var identityHandlers: [(topic: String, handler: (Data, UInt64, DDSSampleIdentity?) -> Void)] = []
+    private var identityHandlers: [(topic: String, handler: (Data, UInt64, DDSSampleInfo) -> Void)] = []
+    private var requestReaderTopics: [String] = []
+    private var writesRelatedIdentityValue = false
+    private var relatedWrites: [(topic: String, related: DDSSampleIdentity?, queries: Int)] = []
+    private var subscriptionQueries: [String: Int] = [:]
+    private var hiddenQueries: [String: Int] = [:]
+
+    /// The topics of the readers created with `takesRequests`.
+    func topicsOfRequestReaders() -> [String] {
+        lock.lock()
+        defer { lock.unlock() }
+        return requestReaderTopics
+    }
+
+    /// Makes `matchedSubscriptions(writer:)` list no reader the next `queries` times it is
+    /// asked for a writer on `topic`: a reader that the writer has not matched yet.
+    func hideMatchedReaders(topic: String, forQueries queries: Int) {
+        lock.lock()
+        defer { lock.unlock() }
+        hiddenQueries[topic] = queries
+    }
+
+    /// How often `matchedSubscriptions(writer:)` had been asked for a writer on `topic`
+    /// when each sample was written to it through the sample-identity write, oldest first.
+    func subscriptionQueriesBeforeRelatedWrites(topic: String) -> [Int] {
+        lock.lock()
+        defer { lock.unlock() }
+        return relatedWrites.filter { $0.topic == topic }.map(\.queries)
+    }
+
+    /// Whether the mock stands for a CycloneDDS that can send a related sample identity.
+    func setWritesRelatedIdentity(_ value: Bool) {
+        lock.lock()
+        defer { lock.unlock() }
+        writesRelatedIdentityValue = value
+    }
+
+    var writesRelatedIdentity: Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        return writesRelatedIdentityValue
+    }
+
+    /// The related sample identity of each sample written to `topic` through the
+    /// sample-identity write, oldest first.
+    func relatedIdentities(topic: String) -> [DDSSampleIdentity?] {
+        lock.lock()
+        defer { lock.unlock() }
+        return relatedWrites.filter { $0.topic == topic }.map(\.related)
+    }
 
     /// Sets what `matchedSubscriptions(writer:)` returns for writers on `topic`: readers
     /// with these GUIDs and USER_DATA.
@@ -217,35 +266,49 @@ final class MockDDSClient: DDSClientProtocol, @unchecked Sendable {
         lock.lock()
         defer { lock.unlock() }
         guard let mock = writer as? MockDDSWriterHandle else { return [] }
+        subscriptionQueries[mock.topic, default: 0] += 1
+        if let hidden = hiddenQueries[mock.topic], hidden > 0 {
+            hiddenQueries[mock.topic] = hidden - 1
+            return []
+        }
         return matchedReaders[mock.topic] ?? []
     }
 
-    /// Counts the samples of each topic's writer from 1, as CycloneDDS numbers them.
+    /// Counts the samples of each topic's writer from 1, as CycloneDDS numbers them, and
+    /// keeps each sample's related sample identity.
     func writeRawCDR(
-        writer: any DDSWriterHandle, data: Data, timestamp: UInt64, willWrite: (Int64) -> Void
+        writer: any DDSWriterHandle, data: Data, timestamp: UInt64, related: DDSSampleIdentity?,
+        willWrite: ((Int64) -> Void)?
     ) throws {
         let topic = (writer as? MockDDSWriterHandle)?.topic ?? "<unknown>"
-        let sequenceNumber: Int64 = {
+        let (sequenceNumber, canRelate): (Int64, Bool) = {
             lock.lock()
             defer { lock.unlock() }
+            guard related == nil || writesRelatedIdentityValue else { return (0, false) }
             lastSequenceNumbers[topic, default: 0] += 1
-            return lastSequenceNumbers[topic, default: 0]
+            relatedWrites.append((topic, related, subscriptionQueries[topic, default: 0]))
+            return (lastSequenceNumbers[topic, default: 0], true)
         }()
-        willWrite(sequenceNumber)
+        guard canRelate else {
+            throw DDSError.writeFailed("the mock was not told it can send a related sample identity")
+        }
+        willWrite?(sequenceNumber)
         try writeRawCDR(writer: writer, data: data, timestamp: timestamp)
     }
 
     func createRawReader(
         topicName: String, typeName: String,
-        qos: DDSBridgeQoSConfig, userData: String?,
-        identityHandler: @escaping @Sendable (Data, UInt64, DDSSampleIdentity?) -> Void
+        qos: DDSBridgeQoSConfig, userData: String?, takesRequests: Bool,
+        identityHandler: @escaping @Sendable (Data, UInt64, DDSSampleInfo) -> Void
     ) throws -> any DDSReaderHandle {
-        // Also a plain reader, so `deliver(toTopic:)` reaches it with no identity.
+        // Also a plain reader, so `deliver(toTopic:)` reaches it with nothing beside
+        // the data.
         let reader = try createRawReader(topicName: topicName, typeName: typeName, qos: qos, userData: userData) {
-            identityHandler($0, $1, nil)
+            identityHandler($0, $1, DDSSampleInfo())
         }
         lock.lock()
         defer { lock.unlock() }
+        if takesRequests { requestReaderTopics.append(topicName) }
         identityHandlers.append((topicName, identityHandler))
         return reader
     }
@@ -253,13 +316,19 @@ final class MockDDSClient: DDSClientProtocol, @unchecked Sendable {
     /// Test helper: deliver a sample with a related sample identity, as a reply of
     /// rmw_fastrtps_cpp has it, to the readers on `topic` that take one.
     func deliver(toTopic topic: String, data: Data, relatedIdentity: DDSSampleIdentity) {
-        let handlers: [(Data, UInt64, DDSSampleIdentity?) -> Void] = {
+        deliver(toTopic: topic, data: data, info: DDSSampleInfo(related: relatedIdentity))
+    }
+
+    /// Test helper: deliver a sample with what it carries beside its data, as a sample
+    /// of rmw_fastrtps_cpp has it, to the readers on `topic` that take that.
+    func deliver(toTopic topic: String, data: Data, info: DDSSampleInfo) {
+        let handlers: [(Data, UInt64, DDSSampleInfo) -> Void] = {
             lock.lock()
             defer { lock.unlock() }
             return identityHandlers.filter { $0.topic == topic }.map { $0.handler }
         }()
         for handler in handlers {
-            handler(data, 0, relatedIdentity)
+            handler(data, 0, info)
         }
     }
 

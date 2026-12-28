@@ -63,17 +63,31 @@ private final class DDSWriterHandleBox: DDSWriterHandle {
     }
 
     /// Writes one sample while holding the per-box lock, after telling `willWrite` the
-    /// sequence number the sample is about to get.
-    func write(_ data: Data, timestamp: UInt64, willWrite: ((Int64) -> Void)?) -> WriteOutcome {
+    /// sequence number the sample is about to get. With `related`, the sample carries
+    /// that related sample identity in its inline QoS.
+    func write(
+        _ data: Data, timestamp: UInt64, related: DDSSampleIdentity?, willWrite: ((Int64) -> Void)?
+    ) -> WriteOutcome {
         lock.lock()
         defer { lock.unlock() }
         guard let w = writer else { return .closed }
+        var identity = bridge_sample_identity_t()
+        if let related {
+            guard related.writerGUID.count == MemoryLayout.size(ofValue: identity.writer_guid) else {
+                return .code(-1)
+            }
+            withUnsafeMutableBytes(of: &identity.writer_guid) { $0.copyBytes(from: related.writerGUID) }
+            identity.sequence_number = related.sequenceNumber
+        }
         if let willWrite {
             guard sequenceNumbersKnown else { return .sequenceNumbersUnknown }
             willWrite(lastSequenceNumber + 1)
         }
         let code: Int32 = data.withUnsafeBytes { buf in
             guard let ptr = buf.bindMemory(to: UInt8.self).baseAddress else { return -1 }
+            if related != nil {
+                return dds_bridge_write_raw_cdr_related(w, ptr, data.count, timestamp, &identity)
+            }
             return dds_bridge_write_raw_cdr(w, ptr, data.count, timestamp)
         }
         if code == 0 {
@@ -93,8 +107,8 @@ private final class DDSWriterHandleBox: DDSWriterHandle {
 /// state shared across threads, and Swift's concurrency model already
 /// requires those to be Sendable.
 private final class DDSReaderContext: @unchecked Sendable {
-    let handler: @Sendable (Data, UInt64, DDSSampleIdentity?) -> Void
-    init(handler: @escaping @Sendable (Data, UInt64, DDSSampleIdentity?) -> Void) {
+    let handler: @Sendable (Data, UInt64, DDSSampleInfo) -> Void
+    init(handler: @escaping @Sendable (Data, UInt64, DDSSampleInfo) -> Void) {
         self.handler = handler
     }
 }
@@ -119,15 +133,17 @@ private func ddsReaderCallbackBridge(
         payload = Data()
     }
 
-    readerContext.handler(payload, timestampNs, nil)
+    readerContext.handler(payload, timestampNs, DDSSampleInfo())
 }
 
 /// C-callable bridge matching `dds_bridge_identity_callback_t`: the same as
-/// `ddsReaderCallbackBridge`, with the sample's related sample identity.
+/// `ddsReaderCallbackBridge`, with the sample's sequence number and related sample
+/// identity.
 private func ddsReaderIdentityCallbackBridge(
     cdrData: UnsafePointer<UInt8>?,
     cdrLen: Int,
     timestampNs: UInt64,
+    sequenceNumber: Int64,
     relatedIdentity: UnsafePointer<bridge_sample_identity_t>?,
     context: UnsafeMutableRawPointer?
 ) {
@@ -146,7 +162,9 @@ private func ddsReaderIdentityCallbackBridge(
             sequenceNumber: related.pointee.sequence_number)
     }
 
-    readerContext.handler(payload, timestampNs, identity)
+    readerContext.handler(
+        payload, timestampNs,
+        DDSSampleInfo(sequenceNumber: sequenceNumber == 0 ? nil : sequenceNumber, related: identity))
 }
 
 /// Per-box lock serializes destroy vs. isActive checks for the same reader.
@@ -414,30 +432,25 @@ package final class DDSClient: DDSClientProtocol {
         data: Data,
         timestamp: UInt64
     ) throws {
-        try write(writer: writer, data: data, timestamp: timestamp, willWrite: nil)
+        try writeRawCDR(writer: writer, data: data, timestamp: timestamp, related: nil, willWrite: nil)
     }
+
+    package var writesRelatedIdentity: Bool { dds_bridge_writes_related_identity() }
 
     package func writeRawCDR(
         writer: any DDSWriterHandle,
         data: Data,
         timestamp: UInt64,
-        willWrite: (Int64) -> Void
-    ) throws {
-        try withoutActuallyEscaping(willWrite) {
-            try write(writer: writer, data: data, timestamp: timestamp, willWrite: $0)
-        }
-    }
-
-    private func write(
-        writer: any DDSWriterHandle,
-        data: Data,
-        timestamp: UInt64,
+        related: DDSSampleIdentity?,
         willWrite: ((Int64) -> Void)?
     ) throws {
         guard let box = writer as? DDSWriterHandleBox else {
             throw DDSError.writeFailed("foreign DDS writer handle")
         }
-        switch box.write(data, timestamp: timestamp, willWrite: willWrite) {
+        guard related == nil || writesRelatedIdentity else {
+            throw DDSError.writeFailed("this CycloneDDS cannot send a related sample identity")
+        }
+        switch box.write(data, timestamp: timestamp, related: related, willWrite: willWrite) {
         case .closed:
             throw DDSError.writeFailed("DDS writer handle has been closed")
         case .sequenceNumbersUnknown:
@@ -540,7 +553,7 @@ package final class DDSClient: DDSClientProtocol {
         handler: @escaping @Sendable (Data, UInt64) -> Void
     ) throws -> any DDSReaderHandle {
         try createRawReader(
-            topicName: topicName, typeName: typeName, qos: qos, userData: userData, withIdentity: false
+            topicName: topicName, typeName: typeName, qos: qos, userData: userData, kind: .plain
         ) { data, timestamp, _ in handler(data, timestamp) }
     }
 
@@ -549,11 +562,18 @@ package final class DDSClient: DDSClientProtocol {
         typeName: String,
         qos: DDSBridgeQoSConfig,
         userData: String?,
-        identityHandler: @escaping @Sendable (Data, UInt64, DDSSampleIdentity?) -> Void
+        takesRequests: Bool,
+        identityHandler: @escaping @Sendable (Data, UInt64, DDSSampleInfo) -> Void
     ) throws -> any DDSReaderHandle {
         try createRawReader(
-            topicName: topicName, typeName: typeName, qos: qos, userData: userData, withIdentity: true,
-            handler: identityHandler)
+            topicName: topicName, typeName: typeName, qos: qos, userData: userData,
+            kind: .identity(takesRequests: takesRequests), handler: identityHandler)
+    }
+
+    /// Which callback a reader's samples go to.
+    private enum ReaderKind {
+        case plain
+        case identity(takesRequests: Bool)
     }
 
     private func createRawReader(
@@ -561,11 +581,11 @@ package final class DDSClient: DDSClientProtocol {
         typeName: String,
         qos: DDSBridgeQoSConfig,
         userData: String?,
-        withIdentity: Bool,
-        handler: @escaping @Sendable (Data, UInt64, DDSSampleIdentity?) -> Void
+        kind: ReaderKind,
+        handler: @escaping @Sendable (Data, UInt64, DDSSampleInfo) -> Void
     ) throws -> any DDSReaderHandle {
         let (reader, contextBox) = try createRawReaderLocked(
-            topicName: topicName, typeName: typeName, qos: qos, userData: userData, withIdentity: withIdentity,
+            topicName: topicName, typeName: typeName, qos: qos, userData: userData, kind: kind,
             handler: handler)
         // Outside the client lock, so a handler that calls back into the client cannot
         // deadlock on it. Nothing else holds the handle yet, so it cannot be closed here.
@@ -578,8 +598,8 @@ package final class DDSClient: DDSClientProtocol {
         typeName: String,
         qos: DDSBridgeQoSConfig,
         userData: String?,
-        withIdentity: Bool,
-        handler: @escaping @Sendable (Data, UInt64, DDSSampleIdentity?) -> Void
+        kind: ReaderKind,
+        handler: @escaping @Sendable (Data, UInt64, DDSSampleInfo) -> Void
     ) throws -> (OpaquePointer, Unmanaged<DDSReaderContext>) {
         lock.lock()
         defer { lock.unlock() }
@@ -603,9 +623,10 @@ package final class DDSClient: DDSClientProtocol {
         func create(
             _ topicCStr: UnsafePointer<CChar>, _ typeCStr: UnsafePointer<CChar>, _ userDataCStr: UnsafePointer<CChar>?
         ) -> OpaquePointer? {
-            if withIdentity {
+            if case .identity(let takesRequests) = kind {
                 return dds_bridge_create_raw_reader_with_identity(
-                    s, topicCStr, typeCStr, &cQos, userDataCStr, ddsReaderIdentityCallbackBridge, contextPtr)
+                    s, topicCStr, typeCStr, &cQos, userDataCStr, takesRequests, ddsReaderIdentityCallbackBridge,
+                    contextPtr)
             }
             return dds_bridge_create_raw_reader(
                 s, topicCStr, typeCStr, &cQos, userDataCStr, ddsReaderCallbackBridge, contextPtr)

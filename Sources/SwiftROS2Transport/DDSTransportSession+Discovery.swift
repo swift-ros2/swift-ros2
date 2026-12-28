@@ -414,11 +414,12 @@ final class DDSGraphTrackingClient: DDSClientProtocol {
     func discoverySnapshot() throws -> DDSDiscoverySnapshot { try base.discoverySnapshot() }
 
     func createRawReader(
-        topicName: String, typeName: String, qos: DDSBridgeQoSConfig, userData: String?,
-        identityHandler: @escaping @Sendable (Data, UInt64, DDSSampleIdentity?) -> Void
+        topicName: String, typeName: String, qos: DDSBridgeQoSConfig, userData: String?, takesRequests: Bool,
+        identityHandler: @escaping @Sendable (Data, UInt64, DDSSampleInfo) -> Void
     ) throws -> any DDSReaderHandle {
         let reader = try base.createRawReader(
-            topicName: topicName, typeName: typeName, qos: qos, userData: userData, identityHandler: identityHandler)
+            topicName: topicName, typeName: typeName, qos: qos, userData: userData, takesRequests: takesRequests,
+            identityHandler: identityHandler)
         DDSParticipantGraph.currentScope?.add(reader: reader)
         return reader
     }
@@ -427,9 +428,13 @@ final class DDSGraphTrackingClient: DDSClientProtocol {
         base.matchedSubscriptions(writer: writer)
     }
 
+    var writesRelatedIdentity: Bool { base.writesRelatedIdentity }
+
     func writeRawCDR(
-        writer: any DDSWriterHandle, data: Data, timestamp: UInt64, willWrite: (Int64) -> Void
+        writer: any DDSWriterHandle, data: Data, timestamp: UInt64, related: DDSSampleIdentity?,
+        willWrite: ((Int64) -> Void)?
     ) throws {
-        try base.writeRawCDR(writer: writer, data: data, timestamp: timestamp, willWrite: willWrite)
+        try base.writeRawCDR(
+            writer: writer, data: data, timestamp: timestamp, related: related, willWrite: willWrite)
     }
 }

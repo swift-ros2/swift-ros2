@@ -692,6 +692,11 @@ var integrationDeps: [Target.Dependency] = [
     "SwiftROS2TestFixtures", "SwiftROS2TestSupport",
 ]
 var integrationSwiftSettings: [SwiftSetting] = ddsSwiftSettings
+// HostServerTests asks the DDS client whether its CycloneDDS can answer a client on
+// rmw_fastrtps_cpp.
+if canBuildDDS {
+    integrationDeps.append("SwiftROS2DDS")
+}
 if enableRcl {
     integrationDeps.append("SwiftROS2RCL")
     integrationSwiftSettings.append(.define("SWIFT_ROS2_RCL"))

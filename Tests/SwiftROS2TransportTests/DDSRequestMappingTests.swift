@@ -153,6 +153,57 @@ final class DDSRequestMappingTests: XCTestCase {
         try service.close()
     }
 
+    // MARK: - The reader that waits for the reply
+
+    /// Where CycloneDDS can send it, the request names the reader that waits for the
+    /// reply, as a client of rmw_fastrtps_cpp does, and the reply may name that reader
+    /// or the request's writer.
+    func testARequestNamesTheReaderThatWaitsWhereItCan() async throws {
+        let (client, _, service) = try await makeClient()
+        client.setWritesRelatedIdentity(true)
+        client.setMatchedReaders(topic: "rq/echoRequest", [(Self.fastDDSReader, "")])
+        let writer = try requestWriterGUID(client)
+        let reader = try XCTUnwrap(client.createdReaderHandles.first { $0.topic == "rr/echoReply" }).guid
+        XCTAssertNotEqual(reader, writer)
+
+        async let first: Data = service.call(requestCDR: Self.request, timeout: .seconds(30))
+        let written = try await client.awaitWrite(topic: "rq/echoRequest", timeout: .seconds(5))
+        XCTAssertEqual(written, Self.request)
+        XCTAssertEqual(
+            client.relatedIdentities(topic: "rq/echoRequest"),
+            [DDSSampleIdentity(writerGUID: reader, sequenceNumber: DDSSampleIdentity.unknownSequenceNumber)])
+        client.deliver(
+            toTopic: "rr/echoReply", data: Self.reply, relatedIdentity: .init(writerGUID: reader, sequenceNumber: 1))
+        let firstBody = try await first
+        XCTAssertEqual(firstBody, Self.reply)
+
+        async let second: Data = service.call(requestCDR: Self.request, timeout: .seconds(30))
+        await waitUntil("second request not written") { client.allWrites(topic: "rq/echoRequest").count == 2 }
+        client.deliver(
+            toTopic: "rr/echoReply", data: Self.reply, relatedIdentity: .init(writerGUID: writer, sequenceNumber: 2))
+        let secondBody = try await second
+        XCTAssertEqual(secondBody, Self.reply)
+        try service.close()
+    }
+
+    /// Where it cannot, the first request to a server that was only just seen waits for
+    /// the settle time, so that the server has matched the reply reader by then.
+    func testAFirstRequestThatCannotNameItsReaderWaits() async throws {
+        let (client, _, service) = try await makeClient()
+        client.setMatchedReaders(topic: "rq/echoRequest", [(Self.fastDDSReader, "")])
+        let writer = try requestWriterGUID(client)
+
+        let start = ContinuousClock.now
+        async let response: Data = service.call(requestCDR: Self.request, timeout: .seconds(30))
+        _ = try await client.awaitWrite(topic: "rq/echoRequest", timeout: .seconds(5))
+        XCTAssertGreaterThanOrEqual(ContinuousClock.now - start, DDSRequestExchange.settleTime)
+        XCTAssertEqual(client.relatedIdentities(topic: "rq/echoRequest"), [nil])
+        client.deliver(
+            toTopic: "rr/echoReply", data: Self.reply, relatedIdentity: .init(writerGUID: writer, sequenceNumber: 1))
+        _ = try await response
+        try service.close()
+    }
+
     // MARK: - The server changes
 
     /// The mapping is read at each call: the same client calls a server on

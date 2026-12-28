@@ -116,6 +116,30 @@ static void raw_cdr_read_related_identity(struct raw_cdr_serdata *rd, const RAW_
     }
 }
 
+/// Copies the sequence number of a received sample into `rd`: writerSN of the DATA or
+/// DATA_FRAG submessage that carried it, which every fragment of one sample repeats.
+/// CycloneDDS gives a reader no other way to it (dds_sample_info_t has none).
+static void raw_cdr_read_writer_sequence_number(struct raw_cdr_serdata *rd, const RAW_CDR_RDATA_T *fragchain)
+{
+    for (const RAW_CDR_RDATA_T *frag = fragchain; frag; frag = frag->nextfrag) {
+        const unsigned submsg_off = RAW_CDR_RDATA_SUBMSG_OFF(frag);
+        const unsigned payload_off = RAW_CDR_RDATA_PAYLOAD_OFF(frag);
+        // Submessage header (4), extraFlags (2), octetsToInlineQos (2), readerId (4),
+        // writerId (4), writerSN (int32 high, uint32 low).
+        if (submsg_off == 0 || payload_off < submsg_off + 24) {
+            continue;
+        }
+        const unsigned char *submsg = RAW_CDR_RMSG_PAYLOADOFF(frag->rmsg, submsg_off);
+        // In host order: CycloneDDS swapped the fixed fields in place (see above).
+        int32_t high;
+        uint32_t low;
+        memcpy(&high, submsg + 16, sizeof(high));
+        memcpy(&low, submsg + 20, sizeof(low));
+        rd->writer_sequence_number = (int64_t)(((uint64_t)(uint32_t)high << 32) | low);
+        return;
+    }
+}
+
 // =============================================================================
 // MARK: - Sertype Operations Implementation
 // =============================================================================
@@ -238,6 +262,7 @@ static struct ddsi_serdata *raw_cdr_serdata_from_ser_iov(
     rd->c.hash = type->serdata_basehash;
     rd->cdr_size = total_size;
     rd->has_related_identity = false;
+    rd->writer_sequence_number = 0;
 
     // Copy data from iovecs
     size_t offset = 0;
@@ -280,7 +305,9 @@ static struct ddsi_serdata *raw_cdr_serdata_from_ser(
     rd->c.hash = type->serdata_basehash;
     rd->cdr_size = size;
     rd->has_related_identity = false;
+    rd->writer_sequence_number = 0;
     raw_cdr_read_related_identity(rd, fragchain);
+    raw_cdr_read_writer_sequence_number(rd, fragchain);
 
     // Walk the fragment chain, copying each fragment's new region into
     // rd->cdr_data. Mirrors the canonical walk in CycloneDDS's
@@ -325,6 +352,7 @@ static struct ddsi_serdata *raw_cdr_serdata_from_keyhash(
     rd->c.hash = type->serdata_basehash;
     rd->cdr_size = 4;
     rd->has_related_identity = false;
+    rd->writer_sequence_number = 0;
     rd->cdr_data[0] = 0x00;
     rd->cdr_data[1] = 0x01;
     rd->cdr_data[2] = 0x00;
@@ -368,6 +396,7 @@ static struct ddsi_serdata *raw_cdr_serdata_to_untyped(const struct ddsi_serdata
 
     rd->cdr_size = 4;
     rd->has_related_identity = false;
+    rd->writer_sequence_number = 0;
     // Minimal CDR header for keyhash
     rd->cdr_data[0] = 0x00;
     rd->cdr_data[1] = 0x01;
@@ -515,6 +544,22 @@ const struct ddsi_sertype_ops raw_cdr_sertype_ops = {
     .serialize_into = NULL
 };
 
+#ifdef DDSI_SERDATA_HAS_RELATED_SAMPLE_IDENTITY
+/// What CycloneDDS asks when it builds the submessage of a sample: the related sample
+/// identity to put in the inline QoS, if the sample has one.
+static bool raw_cdr_serdata_get_related_sample_identity(
+    const struct ddsi_serdata *d, unsigned char writer_guid[16], int64_t *seq)
+{
+    const struct raw_cdr_serdata *rd = (const struct raw_cdr_serdata *)d;
+    if (!rd->has_related_identity) {
+        return false;
+    }
+    memcpy(writer_guid, rd->related_guid, sizeof(rd->related_guid));
+    *seq = rd->related_sequence_number;
+    return true;
+}
+#endif
+
 const struct ddsi_serdata_ops raw_cdr_serdata_ops = {
     .eqkey = raw_cdr_serdata_eqkey,
     .get_size = raw_cdr_serdata_get_size,
@@ -530,8 +575,31 @@ const struct ddsi_serdata_ops raw_cdr_serdata_ops = {
     .untyped_to_sample = raw_cdr_serdata_untyped_to_sample,
     .free = raw_cdr_serdata_free,
     .print = raw_cdr_serdata_print,
-    .get_keyhash = raw_cdr_serdata_get_keyhash
+    .get_keyhash = raw_cdr_serdata_get_keyhash,
+#ifdef DDSI_SERDATA_HAS_RELATED_SAMPLE_IDENTITY
+    .get_related_sample_identity = raw_cdr_serdata_get_related_sample_identity,
+#endif
 };
+
+bool raw_cdr_serdata_sends_related_identity(void)
+{
+#ifdef DDSI_SERDATA_HAS_RELATED_SAMPLE_IDENTITY
+    return true;
+#else
+    return false;
+#endif
+}
+
+void raw_cdr_serdata_set_related_identity(
+    struct ddsi_serdata *d,
+    const uint8_t *writer_guid,
+    int64_t sequence_number)
+{
+    struct raw_cdr_serdata *rd = (struct raw_cdr_serdata *)d;
+    memcpy(rd->related_guid, writer_guid, sizeof(rd->related_guid));
+    rd->related_sequence_number = sequence_number;
+    rd->has_related_identity = true;
+}
 
 // =============================================================================
 // MARK: - Factory Functions Implementation
@@ -615,6 +683,7 @@ struct ddsi_serdata *raw_cdr_serdata_new(
     // Copy CDR data and zero the padding bytes
     rd->cdr_size = cdr_len;
     rd->has_related_identity = false;
+    rd->writer_sequence_number = 0;
     memcpy(rd->cdr_data, cdr_data, cdr_len);
     memset(rd->cdr_data + cdr_len, 0, 3);
 

@@ -345,7 +345,7 @@ jobs:
           - ros_distro: lyrical
             image: swift:6.4.0-resolute
     runs-on: ubuntu-24.04
-    timeout-minutes: 40
+    timeout-minutes: 60
     container:
       image: ${{ matrix.image }}
     env:
@@ -403,18 +403,60 @@ jobs:
             # header of rmw_cyclonedds_cpp and the sample identity of rmw_fastrtps_cpp.
             echo "::group::$rmw, services"
             ROS2_HOST_SERVICES=1 timeout -k 10 300 Scripts/host-graph/check.sh "$rmw" \
-              swift test --skip-build --filter HostServiceTests 2>&1 | tee -a "$log" || true
+              swift test --skip-build --filter 'HostServiceTests|HostServerTests' 2>&1 | tee -a "$log" || true
             echo "::endgroup::"
             tests=(
               testALargeLatchedMessageArrives testMessagesOfTypesKnownByNameArrive testTheGraphIsWhatTheCommandLineSays
               testNodesDescribeTheirTypes testAMessageAndACallOfDescribedTypes testACallWithBytes
               testCallsAtOnceGetTheirOwnAnswers testTwoClientsOfOneService testAReplyAfterItsCallTimedOut
-              testTheFirstCallOfANewClient testCallsOfDescribedTypes testALargeReplyAndALargeRequest
-              testAnActionGoal testAnActionGoalIsCancelled
+              testTheFirstCallOfANewClient testTheFirstCallOfANewParticipant testCallsOfDescribedTypes
+              testALargeReplyAndALargeRequest testAnActionGoal testAnActionGoalIsCancelled
+              testAServiceIsCalled
             )
+            # The node as the client of a server here. This job's CycloneDDS is the one of ROS
+            # 2, which cannot put a related sample identity on a reply: over rmw_fastrtps_cpp
+            # testAServiceIsCalled holds the server to dropping the requests, and the rest is
+            # skipped. The next step runs them on the CycloneDDS that can.
+            if [[ "$rmw" != rmw_fastrtps_cpp ]]; then
+              tests+=(
+                testTheFirstRequestOfANewClient testALargeRequestIsServedWithALargeReply
+                testAnActionGoalIsServed testAServedActionGoalIsCancelled
+              )
+            fi
             for test in "${tests[@]}"; do
               grep -q "$test' passed" "$log" || { echo "::error::$test did not pass over $rmw"; failed=1; }
             done
+          done
+          exit $failed
+      # The sample-identity mapping in both directions: a client here names its reply reader
+      # on the request, and a server here answers the node's clients. Both need a CycloneDDS
+      # that puts a related sample identity in a sample's inline QoS, which is the one of
+      # the wire fork (vendor/cyclonedds), the CycloneDDS of the Apple binaries.
+      - name: Serve and call rmw_fastrtps_cpp on the fork's CycloneDDS
+        run: |
+          set -euo pipefail
+          apt-get install -y -qq ninja-build > /dev/null
+          set +u; source "/opt/ros/$ROS_DISTRO/setup.bash"; set -u
+          fork="$RUNNER_TEMP/cyclonedds"
+          cmake -G Ninja -S vendor/cyclonedds -B "$RUNNER_TEMP/cyclonedds-build" -DCMAKE_C_COMPILER=clang \
+            -DCMAKE_BUILD_TYPE=RelWithDebInfo -DCMAKE_INSTALL_PREFIX="$fork" -DBUILD_IDLC=OFF -DBUILD_DDSPERF=OFF \
+            -DBUILD_EXAMPLES=OFF -DBUILD_TESTING=OFF -DENABLE_SSL=OFF -DENABLE_SECURITY=OFF -DENABLE_SHM=OFF \
+            -DENABLE_LTO=OFF > "$RUNNER_TEMP/cyclonedds-cmake.log" || { cat "$RUNNER_TEMP/cyclonedds-cmake.log"; exit 1; }
+          cmake --build "$RUNNER_TEMP/cyclonedds-build" --target install > "$RUNNER_TEMP/cyclonedds-build.log" \
+            || { tail -50 "$RUNNER_TEMP/cyclonedds-build.log"; exit 1; }
+          export PKG_CONFIG_PATH="$fork/lib/pkgconfig"
+          export LD_LIBRARY_PATH="$fork/lib:${LD_LIBRARY_PATH:-}"
+          bash Scripts/swiftpm-retry.sh swift build --build-tests --scratch-path "$RUNNER_TEMP/fork-build"
+          log="$RUNNER_TEMP/fork-rmw_fastrtps_cpp.log"
+          ROS2_HOST_SERVICES=1 timeout -k 10 300 Scripts/host-graph/check.sh rmw_fastrtps_cpp \
+            swift test --skip-build --scratch-path "$RUNNER_TEMP/fork-build" \
+            --filter 'HostServiceTests|HostServerTests' 2>&1 | tee "$log" || true
+          failed=0
+          for test in testCallsAtOnceGetTheirOwnAnswers testTwoClientsOfOneService testTheFirstCallOfANewClient \
+            testTheFirstCallOfANewParticipant testALargeReplyAndALargeRequest testAnActionGoal testAnActionGoalIsCancelled \
+            testAServiceIsCalled testTheFirstRequestOfANewClient testALargeRequestIsServedWithALargeReply \
+            testAnActionGoalIsServed testAServedActionGoalIsCancelled; do
+            grep -q "$test' passed" "$log" || { echo "::error::$test did not pass on the fork's CycloneDDS"; failed=1; }
           done
           exit $failed
 

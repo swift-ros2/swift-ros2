@@ -169,6 +169,51 @@ import XCTest
             XCTAssertEqual(lost, [], "first calls without an answer, of \(count)")
         }
 
+        /// The first call of a new participant, the moment discovery lets it through: the
+        /// host hears of the participant, its request writer and its reply reader for the
+        /// first time, in messages that can arrive in either order. A server on
+        /// rmw_fastrtps_cpp holds its answer for a reply reader that the request names; a
+        /// request that cannot name it (a stock CycloneDDS) waits before it goes out
+        /// (`DDSRequestExchange.settleTime`). Without either, 3 of 900 such calls got no
+        /// answer.
+        func testTheFirstCallOfANewParticipant() async throws {
+            let count = (Int64(host.environment["ROS2_HOST_FIRST_CALLS"] ?? "") ?? 100) / 5
+            // No node of Humble describes a type.
+            let described: Report.Endpoint? =
+                try host.distro == .humble
+                ? nil
+                : {
+                    let path = try XCTUnwrap(host.environment["ROS2_HOST_REPORT"])
+                    let report = try JSONDecoder().decode(
+                        Report.self, from: Data(contentsOf: URL(fileURLWithPath: path)))
+                    return try XCTUnwrap(report.services.first { $0.node == "/gt34/graph_node" })
+                }()
+            var lost: [Int64] = []
+            for round in 0..<count {
+                let context = try await host.makeContext()
+                let node = try await context.createNode(name: "fresh", namespace: "/tools")
+                do {
+                    if let described, round % 2 == 1 {
+                        let answer = try await node.typeDescription(
+                            of: described.type, typeHash: described.hash, fromNode: "graph_node", namespace: "/gt34",
+                            timeout: .seconds(4))
+                        XCTAssertTrue(answer.successful)
+                    } else {
+                        let client = try await node.createClient(AddTwoIntsSrv.self, name: "/hs/add")
+                        try await client.waitForService(timeout: .seconds(10))
+                        let sum = try await client.call(.init(a: 7, b: round), timeout: .seconds(3)).sum
+                        XCTAssertEqual(sum, 7 + round)
+                    }
+                } catch ServiceError.timeout {
+                    lost.append(round)
+                } catch ServiceError.handlerFailed("Timeout") {
+                    lost.append(round)  // what a call that timed out throws over Zenoh
+                }
+                await context.shutdown()
+            }
+            XCTAssertEqual(lost, [], "first calls without an answer, of \(count)")
+        }
+
         /// Requests that start with a string, and with nested messages and arrays: what a
         /// server reads with every field off when the request is in the other mapping.
         func testCallsOfDescribedTypes() async throws {

@@ -21,6 +21,8 @@
 # With ROS2_HOST_SERVICES=1 the node of service_node.py runs too (example_interfaces needed),
 # for HostServiceTests, and the command also gets:
 #   ROS2_HOST_SERVICES_LOG   what that node prints
+# The tests can also run on another machine than the nodes, with these variables copied to it
+# and ROS2_HOST_DDS_PEERS set to the addresses of this host (DDS without multicast).
 set -eo pipefail
 
 rmw=${1:?usage: check.sh <rmw> <command...>}

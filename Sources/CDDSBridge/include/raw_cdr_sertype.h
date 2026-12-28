@@ -43,15 +43,21 @@ struct raw_cdr_sertype {
 struct raw_cdr_serdata {
     struct ddsi_serdata c;   // Base serdata (must be first member)
     size_t cdr_size;         // Size of CDR data including 4-byte header
-    /// Whether the sample came with a related sample identity in its inline QoS
+    /// Whether the sample has a related sample identity in its inline QoS
     /// (PID_RELATED_SAMPLE_IDENTITY): what rmw_fastrtps_cpp and rmw_connextdds
-    /// put on a service reply to name the request it answers. Only a sample
-    /// received from the network can have one.
+    /// put on a service reply to name the request it answers, and
+    /// rmw_fastrtps_cpp on a request to name the reader that waits for the
+    /// reply. A sample received from the network came with it; a sample to
+    /// write gets it from raw_cdr_serdata_set_related_identity.
     bool has_related_identity;
     /// The related sample identity's writer GUID, as it is on the wire.
     uint8_t related_guid[16];
     /// The related sample identity's sequence number.
     int64_t related_sequence_number;
+    /// The sequence number the sample's writer gave it (writerSN of the DATA or
+    /// DATA_FRAG submessage), which a reply in the sample-identity mapping names.
+    /// 0 for a sample that did not come from the network.
+    int64_t writer_sequence_number;
     uint8_t cdr_data[];      // Flexible array member for CDR data
 };
 
@@ -89,6 +95,24 @@ struct ddsi_serdata *raw_cdr_serdata_new(
     const uint8_t *cdr_data,
     size_t cdr_len,
     dds_time_t timestamp
+);
+
+/// Whether the CycloneDDS this was built with sends the related sample identity of a
+/// serdata in the sample's inline QoS. A stock CycloneDDS has no way to; the
+/// CycloneDDS of swift-ros2's Apple binaries is patched for it and says so with
+/// DDSI_SERDATA_HAS_RELATED_SAMPLE_IDENTITY.
+bool raw_cdr_serdata_sends_related_identity(void);
+
+/// Give a serdata made by raw_cdr_serdata_new a related sample identity, before it is
+/// written. It goes out only when raw_cdr_serdata_sends_related_identity().
+///
+/// @param d A serdata of the raw CDR sertype that no writer has seen yet
+/// @param writer_guid The identity's GUID (16 bytes), as it is on the wire
+/// @param sequence_number The identity's sequence number
+void raw_cdr_serdata_set_related_identity(
+    struct ddsi_serdata *d,
+    const uint8_t *writer_guid,
+    int64_t sequence_number
 );
 
 /// Initialize a raw CDR sertype (for use when sertype is embedded in another struct)

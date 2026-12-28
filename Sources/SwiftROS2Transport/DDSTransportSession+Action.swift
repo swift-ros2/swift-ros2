@@ -80,14 +80,16 @@ extension DDSTransportSession {
             }
         }
 
+        // The readers of the three services' requests also get what each sample carries
+        // beside its data, which names the request of a client on rmw_fastrtps_cpp.
         func makeReader(
             topic: String, type: String, qosCfg: DDSBridgeQoSConfig, userData: String?,
-            handler: @escaping @Sendable (Data, UInt64) -> Void
+            handler: @escaping @Sendable (Data, DDSSampleInfo) -> Void
         ) throws -> any DDSReaderHandle {
             do {
                 let r = try client.createRawReader(
                     topicName: topic, typeName: type, qos: qosCfg,
-                    userData: userData, handler: handler
+                    userData: userData, takesRequests: true, identityHandler: { data, _, info in handler(data, info) }
                 )
                 createdReaders.append(r)
                 return r
@@ -132,17 +134,17 @@ extension DDSTransportSession {
         let sendGoalReader = try makeReader(
             topic: names.sendGoalRequestTopic, type: names.sendGoalRequestTypeName,
             qosCfg: cfg, userData: codec.userDataString(typeHash: roleTypeHashes.sendGoalRequest),
-            handler: { [weak server] data, _ in server?.handleSendGoal(data: data) }
+            handler: { [weak server] data, info in server?.handleSendGoal(data: data, info: info) }
         )
         let cancelGoalReader = try makeReader(
             topic: names.cancelGoalRequestTopic, type: names.cancelGoalRequestTypeName,
             qosCfg: cfg, userData: codec.userDataString(typeHash: roleTypeHashes.cancelGoalRequest),
-            handler: { [weak server] data, _ in server?.handleCancelGoal(data: data) }
+            handler: { [weak server] data, info in server?.handleCancelGoal(data: data, info: info) }
         )
         let getResultReader = try makeReader(
             topic: names.getResultRequestTopic, type: names.getResultRequestTypeName,
             qosCfg: cfg, userData: codec.userDataString(typeHash: roleTypeHashes.getResultRequest),
-            handler: { [weak server] data, _ in server?.handleGetResult(data: data) }
+            handler: { [weak server] data, info in server?.handleGetResult(data: data, info: info) }
         )
         server.attachReaders(
             sendGoal: sendGoalReader, cancelGoal: cancelGoalReader, getResult: getResultReader
@@ -245,16 +247,17 @@ extension DDSTransportSession {
         let writerGuid = Array(GIDManager.randomGid().prefix(RMWRequestId.guidByteCount))
         let cli = DDSTransportActionClientImpl(client: client, name: name, names: names, writerGuid: writerGuid)
 
-        // The readers of the three services' replies also get each sample's related
-        // sample identity, which names the request in a reply of rmw_fastrtps_cpp.
+        // The readers of the three services' replies also get what each sample carries
+        // beside its data: the related sample identity, which names the request in a
+        // reply of rmw_fastrtps_cpp.
         func makeReplyReader(
             topic: String, type: String, userData: String?,
-            handler: @escaping @Sendable (Data, DDSSampleIdentity?) -> Void
+            handler: @escaping @Sendable (Data, DDSSampleInfo) -> Void
         ) throws -> any DDSReaderHandle {
             do {
                 let r = try client.createRawReader(
-                    topicName: topic, typeName: type, qos: cfg, userData: userData,
-                    identityHandler: { data, _, identity in handler(data, identity) }
+                    topicName: topic, typeName: type, qos: cfg, userData: userData, takesRequests: false,
+                    identityHandler: { data, _, info in handler(data, info) }
                 )
                 createdReaders.append(r)
                 return r
@@ -266,17 +269,17 @@ extension DDSTransportSession {
         let sendGoalReplyReader = try makeReplyReader(
             topic: names.sendGoalReplyTopic, type: names.sendGoalReplyTypeName,
             userData: clientUserData(sendGoalId, roleTypeHashes.sendGoalResponse),
-            handler: { [weak cli] data, identity in cli?.handleSendGoalReply(data: data, identity: identity) }
+            handler: { [weak cli] data, info in cli?.handleSendGoalReply(data: data, info: info) }
         )
         let cancelGoalReplyReader = try makeReplyReader(
             topic: names.cancelGoalReplyTopic, type: names.cancelGoalReplyTypeName,
             userData: clientUserData(cancelGoalId, roleTypeHashes.cancelGoalResponse),
-            handler: { [weak cli] data, identity in cli?.handleCancelGoalReply(data: data, identity: identity) }
+            handler: { [weak cli] data, info in cli?.handleCancelGoalReply(data: data, info: info) }
         )
         let getResultReplyReader = try makeReplyReader(
             topic: names.getResultReplyTopic, type: names.getResultReplyTypeName,
             userData: clientUserData(getResultId, roleTypeHashes.getResultResponse),
-            handler: { [weak cli] data, identity in cli?.handleGetResultReply(data: data, identity: identity) }
+            handler: { [weak cli] data, info in cli?.handleGetResultReply(data: data, info: info) }
         )
         let feedbackReader = try makeReader(
             topic: names.feedbackTopic, type: names.feedbackTypeName,
@@ -378,6 +381,11 @@ final class DDSTransportActionServerImpl: TransportActionServer, @unchecked Send
     private var cancelGoalReader: (any DDSReaderHandle)?
     private var getResultReader: (any DDSReaderHandle)?
 
+    /// The three services' requests and replies, in the mapping of each client.
+    private let sendGoalExchange: DDSReplyExchange
+    private let cancelGoalExchange: DDSReplyExchange
+    private let getResultExchange: DDSReplyExchange
+
     private let lock = NSLock()
     private var closed = false
 
@@ -401,6 +409,9 @@ final class DDSTransportActionServerImpl: TransportActionServer, @unchecked Send
         self.getResultReplyWriter = getResultReplyWriter
         self.feedbackWriter = feedbackWriter
         self.statusWriter = statusWriter
+        self.sendGoalExchange = DDSReplyExchange(client: client)
+        self.cancelGoalExchange = DDSReplyExchange(client: client)
+        self.getResultExchange = DDSReplyExchange(client: client)
     }
 
     func attachReaders(
@@ -443,45 +454,46 @@ final class DDSTransportActionServerImpl: TransportActionServer, @unchecked Send
     var feedbackTopic: String { names.feedbackTopic }
     var statusTopic: String { names.statusTopic }
 
-    func handleSendGoal(data: Data) {
-        serve(data, replyWriter: \.sendGoalReplyWriter) { request, handlers in
+    func handleSendGoal(data: Data, info: DDSSampleInfo = DDSSampleInfo()) {
+        serve(data, info, sendGoalExchange, replyWriter: \.sendGoalReplyWriter) { request, handlers in
             let (goalId, goalCDR) = try ActionFrameDecoder.decodeSendGoalRequest(from: request)
             let (accepted, sec, nsec) = try await handlers.onSendGoal(goalId, goalCDR)
             return ActionFrameDecoder.encodeSendGoalResponse(accepted: accepted, stampSec: sec, stampNanosec: nsec)
         }
     }
 
-    func handleCancelGoal(data: Data) {
-        serve(data, replyWriter: \.cancelGoalReplyWriter) { request, handlers in
+    func handleCancelGoal(data: Data, info: DDSSampleInfo = DDSSampleInfo()) {
+        serve(data, info, cancelGoalExchange, replyWriter: \.cancelGoalReplyWriter) { request, handlers in
             try await handlers.onCancelGoal(request)
         }
     }
 
-    func handleGetResult(data: Data) {
-        serve(data, replyWriter: \.getResultReplyWriter) { request, handlers in
+    func handleGetResult(data: Data, info: DDSSampleInfo = DDSSampleInfo()) {
+        serve(data, info, getResultExchange, replyWriter: \.getResultReplyWriter) { request, handlers in
             let goalId = try ActionFrameDecoder.decodeGetResultRequest(from: request)
             let ack = try await handlers.onGetResult(goalId)
             return ActionFrameDecoder.encodeGetResultResponse(status: ack.status, resultCDR: ack.resultCDR)
         }
     }
 
-    /// Answers one request sample: strips its sample-identity prefix, runs
+    /// Answers one request sample: reads it in the mapping it came in, runs
     /// `respond` on the request CDR off the DDS reader thread, and writes the
-    /// response under the same `RMWRequestId` on the reply writer at
-    /// `replyWriter`. A malformed sample or a throwing `respond` gets no reply.
+    /// response in the same mapping on the reply writer at `replyWriter`. A
+    /// malformed sample, a request whose reply could not be written and a
+    /// throwing `respond` get no reply.
     private func serve(
         _ data: Data,
+        _ info: DDSSampleInfo,
+        _ exchange: DDSReplyExchange,
         replyWriter: ReferenceWritableKeyPath<DDSTransportActionServerImpl, (any DDSWriterHandle)?>,
         respond: @escaping @Sendable (_ request: Data, _ handlers: TransportActionServerHandlers) async throws -> Data
     ) {
-        guard let (requestId, request) = try? SampleIdentityPrefix.decode(wirePayload: data) else { return }
+        guard let request = exchange.take(data: data, info: info) else { return }
         let handlers = self.handlers
         let writer = replyWriterSnapshot(replyWriter)
-        let client = self.client
-        Task.detached(priority: .userInitiated) { [requestId, request, handlers, writer, client] in
-            guard let response = try? await respond(request, handlers), let writer else { return }
-            let wire = SampleIdentityPrefix.encode(requestId: requestId, userCDR: response)
-            try? client.writeRawCDR(writer: writer, data: wire, timestamp: 0)
+        Task.detached(priority: .userInitiated) { [request, handlers, writer, exchange] in
+            guard let response = try? await respond(request.requestCDR, handlers), let writer else { return }
+            try? await exchange.reply(response, to: request, writer: writer)
         }
     }
 
@@ -670,6 +682,9 @@ final class DDSTransportActionClientImpl: TransportActionClient, @unchecked Send
         feedbackReader = feedback
         statusReader = status
         lock.unlock()
+        sendGoalExchange.attach(replyReader: sendGoalReply)
+        cancelGoalExchange.attach(replyReader: cancelGoalReply)
+        getResultExchange.attach(replyReader: getResultReply)
     }
 
     func waitForActionServer(timeout: Duration) async throws {
@@ -696,8 +711,13 @@ final class DDSTransportActionClientImpl: TransportActionClient, @unchecked Send
             else { return nil }
             return ([sendGoal, cancelGoal, getResult], [sendGoalReply, cancelGoalReply, getResultReply])
         }
-        if matched { return }
-        throw TransportError.actionServerUnavailable
+        guard matched else { throw TransportError.actionServerUnavailable }
+        lock.lock()
+        let writers = closed ? (nil, nil, nil) : (sendGoalWriter, cancelGoalWriter, getResultWriter)
+        lock.unlock()
+        if let sendGoal = writers.0 { sendGoalExchange.noteServers(writer: sendGoal) }
+        if let cancelGoal = writers.1 { cancelGoalExchange.noteServers(writer: cancelGoal) }
+        if let getResult = writers.2 { getResultExchange.noteServers(writer: getResult) }
     }
 
     func sendGoal(
@@ -838,16 +858,16 @@ final class DDSTransportActionClientImpl: TransportActionClient, @unchecked Send
 
     // MARK: Internal — reply / sample handlers
 
-    func handleSendGoalReply(data: Data, identity: DDSSampleIdentity? = nil) {
-        sendGoalExchange.handleReply(data: data, identity: identity)
+    func handleSendGoalReply(data: Data, info: DDSSampleInfo = DDSSampleInfo()) {
+        sendGoalExchange.handleReply(data: data, info: info)
     }
 
-    func handleCancelGoalReply(data: Data, identity: DDSSampleIdentity? = nil) {
-        cancelGoalExchange.handleReply(data: data, identity: identity)
+    func handleCancelGoalReply(data: Data, info: DDSSampleInfo = DDSSampleInfo()) {
+        cancelGoalExchange.handleReply(data: data, info: info)
     }
 
-    func handleGetResultReply(data: Data, identity: DDSSampleIdentity? = nil) {
-        getResultExchange.handleReply(data: data, identity: identity)
+    func handleGetResultReply(data: Data, info: DDSSampleInfo = DDSSampleInfo()) {
+        getResultExchange.handleReply(data: data, info: info)
     }
 
     func handleFeedbackSample(data: Data) {

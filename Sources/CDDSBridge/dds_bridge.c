@@ -20,6 +20,7 @@
 #endif
 
 #include <dds/dds.h>
+#include <dds/ddsi/ddsi_xqos.h>
 #include "raw_cdr_sertype.h"
 #include "signal_mask_scope.h"
 // On Windows, SRWLOCK comes from <windows.h>, which the dds headers above
@@ -825,11 +826,51 @@ bridge_dds_writer_t* dds_bridge_create_raw_writer(
     return writer;
 }
 
+static int32_t write_raw_cdr(
+    bridge_dds_writer_t* writer,
+    const uint8_t* cdr_data,
+    size_t cdr_len,
+    uint64_t timestamp_ns,
+    const bridge_sample_identity_t* related
+);
+
 int32_t dds_bridge_write_raw_cdr(
     bridge_dds_writer_t* writer,
     const uint8_t* cdr_data,
     size_t cdr_len,
     uint64_t timestamp_ns
+) {
+    return write_raw_cdr(writer, cdr_data, cdr_len, timestamp_ns, NULL);
+}
+
+bool dds_bridge_writes_related_identity(void) {
+    return raw_cdr_serdata_sends_related_identity();
+}
+
+int32_t dds_bridge_write_raw_cdr_related(
+    bridge_dds_writer_t* writer,
+    const uint8_t* cdr_data,
+    size_t cdr_len,
+    uint64_t timestamp_ns,
+    const bridge_sample_identity_t* related
+) {
+    if (!related) {
+        set_error("Invalid parameters for dds_bridge_write_raw_cdr_related");
+        return -1;
+    }
+    if (!raw_cdr_serdata_sends_related_identity()) {
+        set_error("This CycloneDDS cannot send a related sample identity");
+        return DDS_BRIDGE_NOT_SUPPORTED;
+    }
+    return write_raw_cdr(writer, cdr_data, cdr_len, timestamp_ns, related);
+}
+
+static int32_t write_raw_cdr(
+    bridge_dds_writer_t* writer,
+    const uint8_t* cdr_data,
+    size_t cdr_len,
+    uint64_t timestamp_ns,
+    const bridge_sample_identity_t* related
 ) {
     if (!writer || !cdr_data || cdr_len == 0) {
         set_error("Invalid parameters for dds_bridge_write_raw_cdr");
@@ -864,6 +905,9 @@ int32_t dds_bridge_write_raw_cdr(
     if (!serdata) {
         set_error("Failed to create raw CDR serdata");
         return -5;
+    }
+    if (related) {
+        raw_cdr_serdata_set_related_identity(serdata, related->writer_guid, related->sequence_number);
     }
 
     // dds_writecdr's ownership contract is asymmetric: once the writer lock
@@ -931,7 +975,7 @@ static void take_all_samples(bridge_dds_reader_t* reader, dds_entity_t reader_en
                         related.sequence_number = rd->related_sequence_number;
                     }
                     reader->identity_callback(
-                        rd->cdr_data, rd->cdr_size, ts_ns,
+                        rd->cdr_data, rd->cdr_size, ts_ns, rd->writer_sequence_number,
                         rd->has_related_identity ? &related : NULL, reader->user_context);
                 } else {
                     reader->user_callback(rd->cdr_data, rd->cdr_size, ts_ns, reader->user_context);
@@ -985,6 +1029,7 @@ static bridge_dds_reader_t* create_raw_reader(
     const char* type_name,
     const bridge_qos_config_t* qos,
     const char* user_data,
+    bool takes_requests,
     dds_bridge_data_callback_t callback,
     dds_bridge_identity_callback_t identity_callback,
     void* context
@@ -999,7 +1044,7 @@ bridge_dds_reader_t* dds_bridge_create_raw_reader(
     dds_bridge_data_callback_t callback,
     void* context
 ) {
-    return create_raw_reader(session, topic_name, type_name, qos, user_data, callback, NULL, context);
+    return create_raw_reader(session, topic_name, type_name, qos, user_data, false, callback, NULL, context);
 }
 
 bridge_dds_reader_t* dds_bridge_create_raw_reader_with_identity(
@@ -1008,11 +1053,14 @@ bridge_dds_reader_t* dds_bridge_create_raw_reader_with_identity(
     const char* type_name,
     const bridge_qos_config_t* qos,
     const char* user_data,
+    bool takes_requests,
     dds_bridge_identity_callback_t callback,
     void* context
 ) {
-    return create_raw_reader(session, topic_name, type_name, qos, user_data, NULL, callback, context);
+    return create_raw_reader(
+        session, topic_name, type_name, qos, user_data, takes_requests, NULL, callback, context);
 }
+
 
 static bridge_dds_reader_t* create_raw_reader(
     bridge_dds_session_t* session,
@@ -1020,6 +1068,7 @@ static bridge_dds_reader_t* create_raw_reader(
     const char* type_name,
     const bridge_qos_config_t* qos,
     const char* user_data,
+    bool takes_requests,
     dds_bridge_data_callback_t callback,
     dds_bridge_identity_callback_t identity_callback,
     void* context
@@ -1130,6 +1179,16 @@ static bridge_dds_reader_t* create_raw_reader(
     if (user_data && strlen(user_data) > 0) {
         dds_qset_userdata(reader_qos, user_data, strlen(user_data));
     }
+
+#ifdef DDSI_PROP_READER_RETRIEVE_UNSEEN_SAMPLES
+    // A request that arrived before its writer's discovery data: see takes_requests.
+    // The property stays in this process (dds_qset_prop does not propagate it).
+    if (takes_requests) {
+        dds_qset_prop(reader_qos, DDSI_PROP_READER_RETRIEVE_UNSEEN_SAMPLES, "true");
+    }
+#else
+    (void)takes_requests;
+#endif
 
     // Create listener with the bridge reader as the arg pointer, then install
     // the data_available callback. Use the plain _arg-less dds_lset_data_available
