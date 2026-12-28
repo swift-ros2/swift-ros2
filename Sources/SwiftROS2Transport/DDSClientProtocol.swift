@@ -79,6 +79,21 @@ package struct DDSBridgeQoSConfig: Sendable {
 
 // MARK: - Discovery snapshot
 
+/// What names one sample of a writer: the writer's GUID and the sequence number it
+/// gave the sample. A service reply of `rmw_fastrtps_cpp` carries the identity of the
+/// request it answers this way, beside its data (the related sample identity of
+/// DDS-RPC, in the sample's inline QoS).
+package struct DDSSampleIdentity: Sendable, Equatable {
+    /// The writer's 16-byte GUID, the form `dds_get_guid` returns.
+    package let writerGUID: [UInt8]
+    package let sequenceNumber: Int64
+
+    package init(writerGUID: [UInt8], sequenceNumber: Int64) {
+        self.writerGUID = writerGUID
+        self.sequenceNumber = sequenceNumber
+    }
+}
+
 /// One writer or reader of the domain as CycloneDDS discovery lists it (the builtin
 /// `DCPSPublication` and `DCPSSubscription` topics): the session's own endpoints, those of
 /// other participants in the process, and remote ones.
@@ -298,6 +313,38 @@ package protocol DDSClientProtocol: AnyObject {
     ///
     /// - Throws: ``DDSError/notConnected`` when there is no session.
     func discoverySnapshot() throws -> DDSDiscoverySnapshot
+
+    /// `createRawReader` whose handler also gets each sample's related sample identity,
+    /// or `nil` for a sample without one: the reader of a service's replies, which
+    /// `rmw_fastrtps_cpp` pairs with their requests this way. The default passes `nil`
+    /// for every sample.
+    func createRawReader(
+        topicName: String,
+        typeName: String,
+        qos: DDSBridgeQoSConfig,
+        userData: String?,
+        identityHandler: @escaping @Sendable (Data, UInt64, DDSSampleIdentity?) -> Void
+    ) throws -> any DDSReaderHandle
+
+    /// The readers `writer` is matched with at this moment. A service client reads from
+    /// them which RMW its server runs on. The default lists none.
+    func matchedSubscriptions(writer: any DDSWriterHandle) -> [DDSDiscoveredEndpoint]
+
+    /// `writeRawCDR` for a writer whose samples are answered by their identity: calls
+    /// `willWrite` with the sequence number the sample is about to get, before the
+    /// sample can reach a reader, so the caller can file the number first and a reply
+    /// never finds it missing. `willWrite` runs under the writer's lock and must not
+    /// call the client. Every sample of such a writer goes through this method.
+    ///
+    /// - Throws: ``DDSError/writeFailed(_:)``, also when the writer's sequence numbers
+    ///   are not known: after a failed write of this writer, or in the default, which
+    ///   knows none.
+    func writeRawCDR(
+        writer: any DDSWriterHandle,
+        data: Data,
+        timestamp: UInt64,
+        willWrite: (Int64) -> Void
+    ) throws
 }
 
 extension DDSClientProtocol {
@@ -313,6 +360,32 @@ extension DDSClientProtocol {
 
     /// Default: unknown. CycloneDDS-backed conformers report the real count.
     package func publicationMatchedCount(writer: any DDSWriterHandle) -> Int? { nil }
+
+    /// Default: no sample has a related sample identity.
+    package func createRawReader(
+        topicName: String,
+        typeName: String,
+        qos: DDSBridgeQoSConfig,
+        userData: String?,
+        identityHandler: @escaping @Sendable (Data, UInt64, DDSSampleIdentity?) -> Void
+    ) throws -> any DDSReaderHandle {
+        try createRawReader(topicName: topicName, typeName: typeName, qos: qos, userData: userData) {
+            identityHandler($0, $1, nil)
+        }
+    }
+
+    /// Default: no matched reader is known.
+    package func matchedSubscriptions(writer: any DDSWriterHandle) -> [DDSDiscoveredEndpoint] { [] }
+
+    /// Default: the sequence numbers of a writer are not known.
+    package func writeRawCDR(
+        writer: any DDSWriterHandle,
+        data: Data,
+        timestamp: UInt64,
+        willWrite: (Int64) -> Void
+    ) throws {
+        throw DDSError.writeFailed("this DDS client does not know its writers' sequence numbers")
+    }
 
     /// Default: unknown, so the session does not announce its nodes.
     package func participantGUID() -> [UInt8]? { nil }

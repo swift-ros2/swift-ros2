@@ -18,6 +18,9 @@
 #   ROS2_HOST_NODE_PID       the process of the nodes, for a test that ends it
 #   ROS2_HOST_NODE_LOG       what the nodes print, the RMW's warnings among it
 #   ROS2_HOST_LATCHED_BYTES  the data bytes of the PointCloud2 latched on /gt34/cloud_map
+# With ROS2_HOST_SERVICES=1 the node of service_node.py runs too (example_interfaces needed),
+# for HostServiceTests, and the command also gets:
+#   ROS2_HOST_SERVICES_LOG   what that node prints
 set -eo pipefail
 
 rmw=${1:?usage: check.sh <rmw> <command...>}
@@ -53,6 +56,15 @@ fi
 python3 "$here/../graph-tokens/graph_node.py" --latched-bytes "$ROS2_HOST_LATCHED_BYTES" > "$work/node" 2>&1 &
 export ROS2_HOST_NODE_PID=$! ROS2_HOST_NODE_LOG=$work/node
 pids+=("$ROS2_HOST_NODE_PID")
+reported=(/gt34/graph_node /helper)
+# The services and the action HostServiceTests calls; without them the graph is the one
+# HostGraphTests expects.
+if [ "${ROS2_HOST_SERVICES:-}" = 1 ]; then
+  python3 "$here/service_node.py" > "$work/services" 2>&1 &
+  pids+=($!)
+  export ROS2_HOST_SERVICES_LOG=$work/services
+  reported+=(/hs/service_node)
+fi
 
 # A daemon of an earlier run would answer with what it still remembers.
 ros2 daemon stop > /dev/null
@@ -62,7 +74,7 @@ for _ in $(seq 70); do
   [[ $(ros2 daemon status) == *"is running"* ]] && break
   sleep 1
 done
-python3 "$here/report.py" /gt34/graph_node /helper > "$ROS2_HOST_REPORT" || {
+python3 "$here/report.py" "${reported[@]}" > "$ROS2_HOST_REPORT" || {
   echo "::error::no report of the ROS 2 nodes over $rmw"
   tail -n 50 "$work"/node "$work"/router 2> /dev/null || true
   exit 1

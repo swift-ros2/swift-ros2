@@ -9,10 +9,10 @@ extension ROS2Node {
     /// `get_type_description` service.
     ///
     /// From Jazzy on, a node answers for the types of its publishers, subscriptions, services
-    /// and clients, unless it was started with the service turned off. On wire DDS only a node
-    /// on `rmw_cyclonedds_cpp` can be asked, as with every service. Take the name, the hash
-    /// and the node from an endpoint of ``ROS2Context/graph()``: a node looks its types up by the
-    /// hash alone, so a hash of another version of the type is refused.
+    /// and clients, unless it was started with the service turned off. On wire DDS a node on
+    /// `rmw_cyclonedds_cpp` or on `rmw_fastrtps_cpp` can be asked, as with every service. Take
+    /// the name, the hash and the node from an endpoint of ``ROS2Context/graph()``: a node looks
+    /// its types up by the hash alone, so a hash of another version of the type is refused.
     ///
     /// ```swift
     /// let topic = graph.topics[0], publisher = topic.publishers[0]

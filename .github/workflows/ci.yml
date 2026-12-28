@@ -375,7 +375,7 @@ jobs:
           packages=()
           for name in rclpy ros2node ros2topic ros2service ros2action ros2pkg \
             rmw-zenoh-cpp rmw-cyclonedds-cpp rmw-fastrtps-cpp \
-            std-msgs std-srvs geometry-msgs sensor-msgs nav-msgs tf2-msgs; do
+            std-msgs std-srvs geometry-msgs sensor-msgs nav-msgs tf2-msgs example-interfaces; do
             packages+=("ros-$ROS_DISTRO-$name")
           done
           apt-get install -y "${packages[@]}"
@@ -398,11 +398,20 @@ jobs:
               'for c in HostSubscriptionTests HostTypeTests HostGraphTests; do swift test --skip-build --filter $c; done' \
               2>&1 | tee "$log" || true
             echo "::endgroup::"
-            tests=(testALargeLatchedMessageArrives testMessagesOfTypesKnownByNameArrive testTheGraphIsWhatTheCommandLineSays)
-            # Fast DDS does not answer the services of CycloneDDS, so HostTypeTests skip there.
-            if [ "$rmw" != rmw_fastrtps_cpp ]; then
-              tests+=(testNodesDescribeTheirTypes testAMessageAndACallOfDescribedTypes testACallWithBytes)
-            fi
+            # Services and an action, with a node of their own: the graph test above expects
+            # the nodes without it. Over a DDS RMW these are the two request mappings, the
+            # header of rmw_cyclonedds_cpp and the sample identity of rmw_fastrtps_cpp.
+            echo "::group::$rmw, services"
+            ROS2_HOST_SERVICES=1 timeout -k 10 300 Scripts/host-graph/check.sh "$rmw" \
+              swift test --skip-build --filter HostServiceTests 2>&1 | tee -a "$log" || true
+            echo "::endgroup::"
+            tests=(
+              testALargeLatchedMessageArrives testMessagesOfTypesKnownByNameArrive testTheGraphIsWhatTheCommandLineSays
+              testNodesDescribeTheirTypes testAMessageAndACallOfDescribedTypes testACallWithBytes
+              testCallsAtOnceGetTheirOwnAnswers testTwoClientsOfOneService testAReplyAfterItsCallTimedOut
+              testTheFirstCallOfANewClient testCallsOfDescribedTypes testALargeReplyAndALargeRequest
+              testAnActionGoal testAnActionGoalIsCancelled
+            )
             for test in "${tests[@]}"; do
               grep -q "$test' passed" "$log" || { echo "::error::$test did not pass over $rmw"; failed=1; }
             done

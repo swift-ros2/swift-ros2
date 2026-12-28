@@ -194,6 +194,75 @@ final class MockDDSClient: DDSClientProtocol, @unchecked Sendable {
         (reader as? MockDDSReaderHandle)?.markClosed()
     }
 
+    // Service request mapping: the readers a writer is matched with, the sequence
+    // numbers of its samples, and readers that also get a related sample identity.
+    private var matchedReaders: [String: [DDSDiscoveredEndpoint]] = [:]
+    private var lastSequenceNumbers: [String: Int64] = [:]
+    private var identityHandlers: [(topic: String, handler: (Data, UInt64, DDSSampleIdentity?) -> Void)] = []
+
+    /// Sets what `matchedSubscriptions(writer:)` returns for writers on `topic`: readers
+    /// with these GUIDs and USER_DATA.
+    func setMatchedReaders(topic: String, _ readers: [(guid: [UInt8], userData: String)]) {
+        lock.lock()
+        defer { lock.unlock() }
+        matchedReaders[topic] = readers.map {
+            DDSDiscoveredEndpoint(
+                endpointGUID: $0.guid, participantGUID: Array($0.guid.prefix(12)) + [0, 0, 1, 0xC1],
+                topicName: topic, typeName: "", reliability: .reliable, durability: .volatile,
+                userData: Array($0.userData.utf8))
+        }
+    }
+
+    func matchedSubscriptions(writer: any DDSWriterHandle) -> [DDSDiscoveredEndpoint] {
+        lock.lock()
+        defer { lock.unlock() }
+        guard let mock = writer as? MockDDSWriterHandle else { return [] }
+        return matchedReaders[mock.topic] ?? []
+    }
+
+    /// Counts the samples of each topic's writer from 1, as CycloneDDS numbers them.
+    func writeRawCDR(
+        writer: any DDSWriterHandle, data: Data, timestamp: UInt64, willWrite: (Int64) -> Void
+    ) throws {
+        let topic = (writer as? MockDDSWriterHandle)?.topic ?? "<unknown>"
+        let sequenceNumber: Int64 = {
+            lock.lock()
+            defer { lock.unlock() }
+            lastSequenceNumbers[topic, default: 0] += 1
+            return lastSequenceNumbers[topic, default: 0]
+        }()
+        willWrite(sequenceNumber)
+        try writeRawCDR(writer: writer, data: data, timestamp: timestamp)
+    }
+
+    func createRawReader(
+        topicName: String, typeName: String,
+        qos: DDSBridgeQoSConfig, userData: String?,
+        identityHandler: @escaping @Sendable (Data, UInt64, DDSSampleIdentity?) -> Void
+    ) throws -> any DDSReaderHandle {
+        // Also a plain reader, so `deliver(toTopic:)` reaches it with no identity.
+        let reader = try createRawReader(topicName: topicName, typeName: typeName, qos: qos, userData: userData) {
+            identityHandler($0, $1, nil)
+        }
+        lock.lock()
+        defer { lock.unlock() }
+        identityHandlers.append((topicName, identityHandler))
+        return reader
+    }
+
+    /// Test helper: deliver a sample with a related sample identity, as a reply of
+    /// rmw_fastrtps_cpp has it, to the readers on `topic` that take one.
+    func deliver(toTopic topic: String, data: Data, relatedIdentity: DDSSampleIdentity) {
+        let handlers: [(Data, UInt64, DDSSampleIdentity?) -> Void] = {
+            lock.lock()
+            defer { lock.unlock() }
+            return identityHandlers.filter { $0.topic == topic }.map { $0.handler }
+        }()
+        for handler in handlers {
+            handler(data, 0, relatedIdentity)
+        }
+    }
+
     /// Test helper: deliver a sample to readers on the given topic.
     func deliver(toTopic topic: String, data: Data, timestamp: UInt64) {
         let handlers: [(Data, UInt64) -> Void] = {

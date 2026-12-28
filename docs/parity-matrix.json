@@ -536,7 +536,7 @@
     },
     {
       "apiSymbol" : "ROS2Node.typeDescription(of:typeHash:fromNode:namespace:timeout:)",
-      "evidence" : "One call of the node's get_type_description with the messages of TypeDescriptionInterfaces (swift-ros2-rosidl). RCL: type_description_interfaces is not in the srv registry, so it throws unsupportedFeature. pure-Swift: wire Zenoh and wire DDS, the latter for servers on rmw_cyclonedds_cpp.",
+      "evidence" : "One call of the node's get_type_description with the messages of TypeDescriptionInterfaces (swift-ros2-rosidl). RCL: type_description_interfaces is not in the srv registry, so it throws unsupportedFeature. pure-Swift: wire Zenoh and wire DDS, the latter for servers on rmw_cyclonedds_cpp and rmw_fastrtps_cpp.",
       "id" : "type.description",
       "platforms" : [
         "iOS",

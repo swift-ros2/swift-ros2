@@ -240,46 +240,43 @@ extension DDSTransportSession {
             DDSClientServiceID.clientUserData(id: id, typeHashUserData: codec.userDataString(typeHash: typeHash))
         }
 
-        let sendGoalWriter = try makeWriter(
-            topic: names.sendGoalRequestTopic, type: names.sendGoalRequestTypeName,
-            qosCfg: cfg, userData: clientUserData(sendGoalId, roleTypeHashes.sendGoalRequest)
-        )
-        let cancelGoalWriter = try makeWriter(
-            topic: names.cancelGoalRequestTopic, type: names.cancelGoalRequestTypeName,
-            qosCfg: cfg, userData: clientUserData(cancelGoalId, roleTypeHashes.cancelGoalRequest)
-        )
-        let getResultWriter = try makeWriter(
-            topic: names.getResultRequestTopic, type: names.getResultRequestTypeName,
-            qosCfg: cfg, userData: clientUserData(getResultId, roleTypeHashes.getResultRequest)
-        )
-
         // 8 random bytes: rmw_cyclonedds_cpp echoes `guid` verbatim and we only
         // use it to recognise our own replies.
         let writerGuid = Array(GIDManager.randomGid().prefix(RMWRequestId.guidByteCount))
-        let cli = DDSTransportActionClientImpl(
-            client: client,
-            name: name,
-            names: names,
-            writerGuid: writerGuid,
-            sendGoalWriter: sendGoalWriter,
-            cancelGoalWriter: cancelGoalWriter,
-            getResultWriter: getResultWriter
-        )
+        let cli = DDSTransportActionClientImpl(client: client, name: name, names: names, writerGuid: writerGuid)
 
-        let sendGoalReplyReader = try makeReader(
+        // The readers of the three services' replies also get each sample's related
+        // sample identity, which names the request in a reply of rmw_fastrtps_cpp.
+        func makeReplyReader(
+            topic: String, type: String, userData: String?,
+            handler: @escaping @Sendable (Data, DDSSampleIdentity?) -> Void
+        ) throws -> any DDSReaderHandle {
+            do {
+                let r = try client.createRawReader(
+                    topicName: topic, typeName: type, qos: cfg, userData: userData,
+                    identityHandler: { data, _, identity in handler(data, identity) }
+                )
+                createdReaders.append(r)
+                return r
+            } catch {
+                try rollbackAndThrow(error)
+            }
+        }
+
+        let sendGoalReplyReader = try makeReplyReader(
             topic: names.sendGoalReplyTopic, type: names.sendGoalReplyTypeName,
-            qosCfg: cfg, userData: clientUserData(sendGoalId, roleTypeHashes.sendGoalResponse),
-            handler: { [weak cli] data, _ in cli?.handleSendGoalReply(data: data) }
+            userData: clientUserData(sendGoalId, roleTypeHashes.sendGoalResponse),
+            handler: { [weak cli] data, identity in cli?.handleSendGoalReply(data: data, identity: identity) }
         )
-        let cancelGoalReplyReader = try makeReader(
+        let cancelGoalReplyReader = try makeReplyReader(
             topic: names.cancelGoalReplyTopic, type: names.cancelGoalReplyTypeName,
-            qosCfg: cfg, userData: clientUserData(cancelGoalId, roleTypeHashes.cancelGoalResponse),
-            handler: { [weak cli] data, _ in cli?.handleCancelGoalReply(data: data) }
+            userData: clientUserData(cancelGoalId, roleTypeHashes.cancelGoalResponse),
+            handler: { [weak cli] data, identity in cli?.handleCancelGoalReply(data: data, identity: identity) }
         )
-        let getResultReplyReader = try makeReader(
+        let getResultReplyReader = try makeReplyReader(
             topic: names.getResultReplyTopic, type: names.getResultReplyTypeName,
-            qosCfg: cfg, userData: clientUserData(getResultId, roleTypeHashes.getResultResponse),
-            handler: { [weak cli] data, _ in cli?.handleGetResultReply(data: data) }
+            userData: clientUserData(getResultId, roleTypeHashes.getResultResponse),
+            handler: { [weak cli] data, identity in cli?.handleGetResultReply(data: data, identity: identity) }
         )
         let feedbackReader = try makeReader(
             topic: names.feedbackTopic, type: names.feedbackTypeName,
@@ -298,6 +295,24 @@ extension DDSTransportSession {
             feedback: feedbackReader,
             status: statusReader
         )
+
+        // The request writers come after every reader: a server on rmw_fastrtps_cpp answers
+        // a request of ours without waiting for its reply writer to match our reader, so it
+        // should hear of the readers first. Discovery announces endpoints in the order they
+        // were made.
+        let sendGoalWriter = try makeWriter(
+            topic: names.sendGoalRequestTopic, type: names.sendGoalRequestTypeName,
+            qosCfg: cfg, userData: clientUserData(sendGoalId, roleTypeHashes.sendGoalRequest)
+        )
+        let cancelGoalWriter = try makeWriter(
+            topic: names.cancelGoalRequestTopic, type: names.cancelGoalRequestTypeName,
+            qosCfg: cfg, userData: clientUserData(cancelGoalId, roleTypeHashes.cancelGoalRequest)
+        )
+        let getResultWriter = try makeWriter(
+            topic: names.getResultRequestTopic, type: names.getResultRequestTypeName,
+            qosCfg: cfg, userData: clientUserData(getResultId, roleTypeHashes.getResultRequest)
+        )
+        cli.attachWriters(sendGoal: sendGoalWriter, cancelGoal: cancelGoalWriter, getResult: getResultWriter)
 
         appendActionClient(cli)
         return cli
@@ -539,7 +554,6 @@ final class DDSTransportActionClientImpl: TransportActionClient, @unchecked Send
     private let client: any DDSClientProtocol
     let name: String
     let names: DDSWireCodec.ActionTopicNames
-    private let writerGuid: [UInt8]
 
     private var sendGoalWriter: (any DDSWriterHandle)?
     private var cancelGoalWriter: (any DDSWriterHandle)?
@@ -553,12 +567,10 @@ final class DDSTransportActionClientImpl: TransportActionClient, @unchecked Send
     private let lock = NSLock()
     private var closed = false
 
-    private let seqLock = NSLock()
-    private var nextSeq: Int64 = 0
-
-    private let sendGoalPending = ClientPendingTable()
-    private let cancelGoalPending = ClientPendingTable()
-    private let getResultPending = ClientPendingTable()
+    /// The waiting requests of the three services, each in the mapping of its server.
+    private let sendGoalExchange: DDSRequestExchange
+    private let cancelGoalExchange: DDSRequestExchange
+    private let getResultExchange: DDSRequestExchange
 
     /// Shared per-goal stream / continuation tracker.
     let pending = ActionPendingTable()
@@ -601,18 +613,14 @@ final class DDSTransportActionClientImpl: TransportActionClient, @unchecked Send
         client: any DDSClientProtocol,
         name: String,
         names: DDSWireCodec.ActionTopicNames,
-        writerGuid: [UInt8],
-        sendGoalWriter: any DDSWriterHandle,
-        cancelGoalWriter: any DDSWriterHandle,
-        getResultWriter: any DDSWriterHandle
+        writerGuid: [UInt8]
     ) {
         self.client = client
         self.name = name
         self.names = names
-        self.writerGuid = writerGuid
-        self.sendGoalWriter = sendGoalWriter
-        self.cancelGoalWriter = cancelGoalWriter
-        self.getResultWriter = getResultWriter
+        self.sendGoalExchange = DDSRequestExchange(client: client, headerGuid: writerGuid)
+        self.cancelGoalExchange = DDSRequestExchange(client: client, headerGuid: writerGuid)
+        self.getResultExchange = DDSRequestExchange(client: client, headerGuid: writerGuid)
         var cont: AsyncStream<InboundEvent>.Continuation!
         let events = AsyncStream<InboundEvent> { cont = $0 }
         self.inbound = cont
@@ -636,6 +644,16 @@ final class DDSTransportActionClientImpl: TransportActionClient, @unchecked Send
 
     deinit {
         inbound.finish()
+    }
+
+    func attachWriters(
+        sendGoal: any DDSWriterHandle, cancelGoal: any DDSWriterHandle, getResult: any DDSWriterHandle
+    ) {
+        lock.lock()
+        sendGoalWriter = sendGoal
+        cancelGoalWriter = cancelGoal
+        getResultWriter = getResult
+        lock.unlock()
     }
 
     func attachReaders(
@@ -711,15 +729,10 @@ final class DDSTransportActionClientImpl: TransportActionClient, @unchecked Send
         }
 
         let frame = ActionFrameDecoder.encodeSendGoalRequest(goalId: goalId, goalCDR: goalCDR)
-        let seq = nextSequence()
-        let id = RMWRequestId(writerGuid: writerGuid, sequenceNumber: seq)
-        let wire = SampleIdentityPrefix.encode(requestId: id, userCDR: frame)
 
         let replyCDR: Data
         do {
-            replyCDR = try await sendGoalPending.awaitReply(seq: seq, timeout: acceptanceTimeout) {
-                try self.client.writeRawCDR(writer: writer, data: wire, timestamp: 0)
-            }
+            replyCDR = try await sendGoalExchange.call(writer: writer, requestCDR: frame, timeout: acceptanceTimeout)
         } catch {
             // Same rationale as the writer-nil path above — the request
             // never actually completed (timeout / cancel / write failure),
@@ -756,13 +769,7 @@ final class DDSTransportActionClientImpl: TransportActionClient, @unchecked Send
         guard let writer = writer else { throw TransportError.sessionClosed }
 
         let frame = ActionFrameDecoder.encodeGetResultRequest(goalId: goalId)
-        let seq = nextSequence()
-        let id = RMWRequestId(writerGuid: writerGuid, sequenceNumber: seq)
-        let wire = SampleIdentityPrefix.encode(requestId: id, userCDR: frame)
-
-        let replyCDR = try await getResultPending.awaitReply(seq: seq, timeout: timeout) {
-            try self.client.writeRawCDR(writer: writer, data: wire, timestamp: 0)
-        }
+        let replyCDR = try await getResultExchange.call(writer: writer, requestCDR: frame, timeout: timeout)
         let (status, resultCDR) = try ActionFrameDecoder.decodeGetResultResponse(from: replyCDR)
         // Drain the per-goal entry from `pending` — the result has been
         // delivered to the caller and any future feedback / status samples
@@ -789,13 +796,7 @@ final class DDSTransportActionClientImpl: TransportActionClient, @unchecked Send
         let frame = ActionFrameDecoder.encodeCancelGoalRequest(
             goalId: goalId, stampSec: beforeStampSec, stampNanosec: beforeStampNanosec)
 
-        let seq = nextSequence()
-        let rid = RMWRequestId(writerGuid: writerGuid, sequenceNumber: seq)
-        let wire = SampleIdentityPrefix.encode(requestId: rid, userCDR: frame)
-
-        let replyCDR = try await cancelGoalPending.awaitReply(seq: seq, timeout: timeout) {
-            try self.client.writeRawCDR(writer: writer, data: wire, timestamp: 0)
-        }
+        let replyCDR = try await cancelGoalExchange.call(writer: writer, requestCDR: frame, timeout: timeout)
         return try ActionFrameDecoder.decodeCancelGoalResponse(from: replyCDR)
     }
 
@@ -837,31 +838,16 @@ final class DDSTransportActionClientImpl: TransportActionClient, @unchecked Send
 
     // MARK: Internal — reply / sample handlers
 
-    func handleSendGoalReply(data: Data) {
-        guard let (rid, body) = try? SampleIdentityPrefix.decode(wirePayload: data),
-            rid.writerGuid == writerGuid
-        else { return }
-        Task { [sendGoalPending] in
-            await sendGoalPending.resolve(seq: rid.sequenceNumber, with: .success(body))
-        }
+    func handleSendGoalReply(data: Data, identity: DDSSampleIdentity? = nil) {
+        sendGoalExchange.handleReply(data: data, identity: identity)
     }
 
-    func handleCancelGoalReply(data: Data) {
-        guard let (rid, body) = try? SampleIdentityPrefix.decode(wirePayload: data),
-            rid.writerGuid == writerGuid
-        else { return }
-        Task { [cancelGoalPending] in
-            await cancelGoalPending.resolve(seq: rid.sequenceNumber, with: .success(body))
-        }
+    func handleCancelGoalReply(data: Data, identity: DDSSampleIdentity? = nil) {
+        cancelGoalExchange.handleReply(data: data, identity: identity)
     }
 
-    func handleGetResultReply(data: Data) {
-        guard let (rid, body) = try? SampleIdentityPrefix.decode(wirePayload: data),
-            rid.writerGuid == writerGuid
-        else { return }
-        Task { [getResultPending] in
-            await getResultPending.resolve(seq: rid.sequenceNumber, with: .success(body))
-        }
+    func handleGetResultReply(data: Data, identity: DDSSampleIdentity? = nil) {
+        getResultExchange.handleReply(data: data, identity: identity)
     }
 
     func handleFeedbackSample(data: Data) {
@@ -887,12 +873,4 @@ final class DDSTransportActionClientImpl: TransportActionClient, @unchecked Send
         }
     }
 
-    // MARK: Internal — helpers
-
-    private func nextSequence() -> Int64 {
-        seqLock.lock()
-        defer { seqLock.unlock() }
-        nextSeq += 1
-        return nextSeq
-    }
 }

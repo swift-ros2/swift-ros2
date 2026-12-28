@@ -26,12 +26,95 @@
 #  define RAW_CDR_RDATA_T struct ddsi_rdata
 #  define RAW_CDR_RMSG_PAYLOADOFF(m, o) DDSI_RMSG_PAYLOADOFF((m), (o))
 #  define RAW_CDR_RDATA_PAYLOAD_OFF(r) DDSI_RDATA_PAYLOAD_OFF((r))
+#  define RAW_CDR_RDATA_SUBMSG_OFF(r) DDSI_RDATA_SUBMSG_OFF((r))
 #else
 #  include <dds/ddsi/q_radmin.h>
 #  define RAW_CDR_RDATA_T struct nn_rdata
 #  define RAW_CDR_RMSG_PAYLOADOFF(m, o) NN_RMSG_PAYLOADOFF((m), (o))
 #  define RAW_CDR_RDATA_PAYLOAD_OFF(r) NN_RDATA_PAYLOAD_OFF((r))
+#  define RAW_CDR_RDATA_SUBMSG_OFF(r) NN_RDATA_SUBMSG_OFF((r))
 #endif
+
+// =============================================================================
+// MARK: - Related Sample Identity (inline QoS of a received sample)
+// =============================================================================
+
+// Parameter ids of a DATA or DATA_FRAG submessage's inline QoS. Fast DDS writes the
+// related sample identity under the id of DDS-RPC, and under its own vendor id as
+// well (the only one before Fast DDS 2.13).
+#define RAW_CDR_PID_PAD 0x0000u
+#define RAW_CDR_PID_SENTINEL 0x0001u
+#define RAW_CDR_PID_RELATED_SAMPLE_IDENTITY 0x0083u
+#define RAW_CDR_PID_RELATED_SAMPLE_IDENTITY_EPROSIMA 0x800fu
+// A GUID (16) and a SequenceNumber (int32 high, uint32 low).
+#define RAW_CDR_RELATED_SAMPLE_IDENTITY_SIZE 24u
+// Flags of DATA and of DATA_FRAG: little-endian, and inline QoS present.
+#define RAW_CDR_SMFLAG_ENDIANNESS 0x01u
+#define RAW_CDR_SMFLAG_INLINE_QOS 0x02u
+
+static uint16_t raw_cdr_get_u16(const unsigned char *p, bool little_endian)
+{
+    return little_endian ? (uint16_t)(p[0] | (p[1] << 8)) : (uint16_t)((p[0] << 8) | p[1]);
+}
+
+static uint32_t raw_cdr_get_u32(const unsigned char *p, bool little_endian)
+{
+    return little_endian
+        ? ((uint32_t)p[0] | ((uint32_t)p[1] << 8) | ((uint32_t)p[2] << 16) | ((uint32_t)p[3] << 24))
+        : (((uint32_t)p[0] << 24) | ((uint32_t)p[1] << 16) | ((uint32_t)p[2] << 8) | (uint32_t)p[3]);
+}
+
+/// Copies the related sample identity of a received sample into `rd`, when the
+/// submessage that carried it has one in its inline QoS.
+///
+/// CycloneDDS does not parse this parameter, but the fragment chain still points at
+/// the submessage in the received packet: the inline QoS lies between the submessage's
+/// fixed part and its payload. CycloneDDS has validated the submessage and walked the
+/// parameter list to its sentinel before it builds a serdata (valid_Data,
+/// valid_DataFrag), so the list is well formed; the walk below is bounded by the
+/// payload's start all the same. A fragmented sample has the inline QoS in each
+/// DATA_FRAG, so the first fragment that has it is enough.
+static void raw_cdr_read_related_identity(struct raw_cdr_serdata *rd, const RAW_CDR_RDATA_T *fragchain)
+{
+    for (const RAW_CDR_RDATA_T *frag = fragchain; frag; frag = frag->nextfrag) {
+        const unsigned submsg_off = RAW_CDR_RDATA_SUBMSG_OFF(frag);
+        const unsigned payload_off = RAW_CDR_RDATA_PAYLOAD_OFF(frag);
+        // Submessage header (4), extraFlags (2), octetsToInlineQos (2).
+        if (submsg_off == 0 || payload_off < submsg_off + 8) {
+            continue;
+        }
+        const unsigned char *submsg = RAW_CDR_RMSG_PAYLOADOFF(frag->rmsg, submsg_off);
+        const unsigned char *end = RAW_CDR_RMSG_PAYLOADOFF(frag->rmsg, payload_off);
+        const uint8_t flags = submsg[1];
+        if ((flags & RAW_CDR_SMFLAG_INLINE_QOS) == 0) {
+            continue;
+        }
+        const bool little_endian = (flags & RAW_CDR_SMFLAG_ENDIANNESS) != 0;
+        // CycloneDDS swapped the submessage's fixed fields to host order in place when
+        // it validated them; the parameters keep the sender's byte order.
+        uint16_t octets_to_inline_qos;
+        memcpy(&octets_to_inline_qos, submsg + 6, sizeof(octets_to_inline_qos));
+        const unsigned char *p = submsg + 8 + octets_to_inline_qos;
+        while (p + 4 <= end) {
+            const uint16_t pid = raw_cdr_get_u16(p, little_endian);
+            const uint16_t length = raw_cdr_get_u16(p + 2, little_endian);
+            p += 4;
+            if (pid == RAW_CDR_PID_SENTINEL || (size_t)(end - p) < length) {
+                break;
+            }
+            if ((pid == RAW_CDR_PID_RELATED_SAMPLE_IDENTITY || pid == RAW_CDR_PID_RELATED_SAMPLE_IDENTITY_EPROSIMA)
+                && length >= RAW_CDR_RELATED_SAMPLE_IDENTITY_SIZE) {
+                memcpy(rd->related_guid, p, sizeof(rd->related_guid));
+                const uint32_t high = raw_cdr_get_u32(p + 16, little_endian);
+                const uint32_t low = raw_cdr_get_u32(p + 20, little_endian);
+                rd->related_sequence_number = (int64_t)(((uint64_t)high << 32) | low);
+                rd->has_related_identity = true;
+                return;
+            }
+            p += length;
+        }
+    }
+}
 
 // =============================================================================
 // MARK: - Sertype Operations Implementation
@@ -154,6 +237,7 @@ static struct ddsi_serdata *raw_cdr_serdata_from_ser_iov(
     // ddsi_tkmap_find retries forever.
     rd->c.hash = type->serdata_basehash;
     rd->cdr_size = total_size;
+    rd->has_related_identity = false;
 
     // Copy data from iovecs
     size_t offset = 0;
@@ -195,6 +279,8 @@ static struct ddsi_serdata *raw_cdr_serdata_from_ser(
     // For keyless types, all serdatas share the sertype's basehash.
     rd->c.hash = type->serdata_basehash;
     rd->cdr_size = size;
+    rd->has_related_identity = false;
+    raw_cdr_read_related_identity(rd, fragchain);
 
     // Walk the fragment chain, copying each fragment's new region into
     // rd->cdr_data. Mirrors the canonical walk in CycloneDDS's
@@ -238,6 +324,7 @@ static struct ddsi_serdata *raw_cdr_serdata_from_keyhash(
     // For keyless types, use the sertype's basehash
     rd->c.hash = type->serdata_basehash;
     rd->cdr_size = 4;
+    rd->has_related_identity = false;
     rd->cdr_data[0] = 0x00;
     rd->cdr_data[1] = 0x01;
     rd->cdr_data[2] = 0x00;
@@ -280,6 +367,7 @@ static struct ddsi_serdata *raw_cdr_serdata_to_untyped(const struct ddsi_serdata
     rd->c.statusinfo = d->statusinfo;
 
     rd->cdr_size = 4;
+    rd->has_related_identity = false;
     // Minimal CDR header for keyhash
     rd->cdr_data[0] = 0x00;
     rd->cdr_data[1] = 0x01;
@@ -526,6 +614,7 @@ struct ddsi_serdata *raw_cdr_serdata_new(
 
     // Copy CDR data and zero the padding bytes
     rd->cdr_size = cdr_len;
+    rd->has_related_identity = false;
     memcpy(rd->cdr_data, cdr_data, cdr_len);
     memset(rd->cdr_data + cdr_len, 0, 3);
 

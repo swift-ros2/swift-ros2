@@ -137,8 +137,8 @@ let answer = try await node.typeDescription(
 
 `DynamicMessageType` of the `SwiftROS2Dynamic` product of swift-ros2-rosidl is made from the
 answer. It reads the messages of a ``ROS2RawSubscription`` and writes the requests of a
-``ROS2RawClient``. Nodes answer from Jazzy on. On wire DDS only a node on
-`rmw_cyclonedds_cpp` can be asked, as with every service, and on RCL none can.
+``ROS2RawClient``. Nodes answer from Jazzy on. On wire DDS a node on `rmw_cyclonedds_cpp`
+or on `rmw_fastrtps_cpp` can be asked, as with every service, and on RCL none can.
 
 ## Polling both graphs
 

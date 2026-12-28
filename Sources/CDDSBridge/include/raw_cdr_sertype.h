@@ -43,6 +43,15 @@ struct raw_cdr_sertype {
 struct raw_cdr_serdata {
     struct ddsi_serdata c;   // Base serdata (must be first member)
     size_t cdr_size;         // Size of CDR data including 4-byte header
+    /// Whether the sample came with a related sample identity in its inline QoS
+    /// (PID_RELATED_SAMPLE_IDENTITY): what rmw_fastrtps_cpp and rmw_connextdds
+    /// put on a service reply to name the request it answers. Only a sample
+    /// received from the network can have one.
+    bool has_related_identity;
+    /// The related sample identity's writer GUID, as it is on the wire.
+    uint8_t related_guid[16];
+    /// The related sample identity's sequence number.
+    int64_t related_sequence_number;
     uint8_t cdr_data[];      // Flexible array member for CDR data
 };
 

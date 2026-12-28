@@ -219,6 +219,12 @@ bridge_dds_writer_t* dds_bridge_create_raw_writer(
     const char* user_data
 );
 
+/// What dds_bridge_write_raw_cdr returns when CycloneDDS's write itself failed. The
+/// writer may or may not have given the sample a sequence number then (a full history
+/// times out before it does, a local reader that is full after), so a caller that
+/// counts the writer's sequence numbers no longer knows them.
+#define DDS_BRIDGE_WRITE_REFUSED (-6)
+
 /// Write pre-serialized CDR data using raw CDR sertype
 ///
 /// This function writes data using the custom sertype/serdata implementation.
@@ -228,7 +234,9 @@ bridge_dds_writer_t* dds_bridge_create_raw_writer(
 /// @param cdr_data CDR-serialized payload (with 4-byte encapsulation header)
 /// @param cdr_len Length of CDR data in bytes
 /// @param timestamp_ns Timestamp in nanoseconds since Unix epoch
-/// @return 0 on success, negative on failure (check dds_bridge_get_last_error())
+/// @return 0 on success, negative on failure (check dds_bridge_get_last_error()):
+///         DDS_BRIDGE_WRITE_REFUSED when CycloneDDS did not take the sample, any other
+///         value when the call did not get as far as CycloneDDS's write
 int32_t dds_bridge_write_raw_cdr(
     bridge_dds_writer_t* writer,
     const uint8_t* cdr_data,
@@ -281,6 +289,41 @@ bridge_dds_reader_t* dds_bridge_create_raw_reader(
     const bridge_qos_config_t* qos,
     const char* user_data,
     dds_bridge_data_callback_t callback,
+    void* context
+);
+
+/// What names the sample another sample answers: the writer of that sample and the
+/// sequence number it gave it.
+typedef struct {
+    /// The writer's GUID (DDS_BRIDGE_GUID_SIZE bytes), as it is on the wire.
+    uint8_t writer_guid[16];
+    int64_t sequence_number;
+} bridge_sample_identity_t;
+
+/// Like dds_bridge_data_callback_t, with the sample's related sample identity.
+///
+/// @param related_identity The identity in the sample's inline QoS
+///        (PID_RELATED_SAMPLE_IDENTITY), which rmw_fastrtps_cpp and rmw_connextdds put on
+///        a service reply to name the request it answers; NULL when the sample has
+///        none, as a reply of rmw_cyclonedds_cpp, which names the request in the first
+///        16 bytes of its data. Valid only during the call.
+typedef void (*dds_bridge_identity_callback_t)(
+    const uint8_t* cdr_data,
+    size_t cdr_len,
+    uint64_t timestamp_ns,
+    const bridge_sample_identity_t* related_identity,
+    void* context
+);
+
+/// dds_bridge_create_raw_reader with a callback that also gets each sample's related
+/// sample identity: the reader of a service's replies. Everything else is the same.
+bridge_dds_reader_t* dds_bridge_create_raw_reader_with_identity(
+    bridge_dds_session_t* session,
+    const char* topic_name,
+    const char* type_name,
+    const bridge_qos_config_t* qos,
+    const char* user_data,
+    dds_bridge_identity_callback_t callback,
     void* context
 );
 
@@ -420,6 +463,23 @@ int32_t dds_bridge_enumerate_endpoints(
     dds_bridge_endpoint_callback_t publication_cb,
     dds_bridge_endpoint_callback_t subscription_cb,
     dds_bridge_participant_callback_t participant_cb,
+    void* context
+);
+
+/// Calls back once per reader that `writer` is matched with at this moment, the
+/// readers of other participants in the process included, synchronously on the calling
+/// thread. The callback must not call back into the bridge. A service client reads
+/// from this whose request reader it is about to write to: the first two bytes of a
+/// GUID are its vendor's id.
+///
+/// @param writer Writer to query
+/// @param callback Called for each matched reader (must be non-NULL)
+/// @param context Opaque pointer passed to the callback
+/// @return the number of matched readers, or negative on failure
+///         (check dds_bridge_get_last_error())
+int32_t dds_bridge_writer_matched_subscriptions(
+    const bridge_dds_writer_t* writer,
+    dds_bridge_endpoint_callback_t callback,
     void* context
 );
 
