@@ -271,7 +271,7 @@ import XCTest
         func testAnActionGoalIsCancelled() async throws {
             let client = try await node.createActionClient(FibonacciAction.self, name: "/hs/fibonacci")
             try await client.waitForActionServer(timeout: .seconds(10))
-            // 200 numbers at 50 ms each: far from done when the cancel arrives.
+            // 40 numbers at 50 ms each: far from done when the cancel arrives.
             let goal = try await client.sendGoal(.init(order: 40))
             try await Task.sleep(for: .milliseconds(300))
             try await goal.cancel()
