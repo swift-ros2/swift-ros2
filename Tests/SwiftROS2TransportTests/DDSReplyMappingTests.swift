@@ -150,17 +150,19 @@ final class DDSReplyMappingTests: XCTestCase {
     func testAReplyWaitsForTheClientsReader() async throws {
         let (client, server, _) = try await makeServer(relating: true)
         client.setMatchedReaders(topic: "rr/echoReply", [(Self.waitingReader, "")])
-        client.hideMatchedReaders(topic: "rr/echoReply", forQueries: 2)
+        // One query, so that the test does not rest on how many fit into the wait: a
+        // 10 ms sleep took over 100 ms on a Windows runner.
+        client.hideMatchedReaders(topic: "rr/echoReply", forQueries: 1)
 
         client.deliver(toTopic: "rq/echoRequest", data: Self.request, info: Self.fastDDSRequest(sequenceNumber: 1))
         _ = try await client.awaitWrite(topic: "rr/echoReply", timeout: .seconds(5))
-        // Asked twice in vain, written after the third answer.
-        XCTAssertEqual(client.subscriptionQueriesBeforeRelatedWrites(topic: "rr/echoReply"), [3])
+        // Asked once in vain, written after the second answer.
+        XCTAssertEqual(client.subscriptionQueriesBeforeRelatedWrites(topic: "rr/echoReply"), [2])
 
         // The next reply to the same reader does not ask again.
         client.deliver(toTopic: "rq/echoRequest", data: Self.request, info: Self.fastDDSRequest(sequenceNumber: 2))
         await waitUntil("second reply not written") { client.allWrites(topic: "rr/echoReply").count == 2 }
-        XCTAssertEqual(client.subscriptionQueriesBeforeRelatedWrites(topic: "rr/echoReply"), [3, 3])
+        XCTAssertEqual(client.subscriptionQueriesBeforeRelatedWrites(topic: "rr/echoReply"), [2, 2])
         try server.close()
     }
 

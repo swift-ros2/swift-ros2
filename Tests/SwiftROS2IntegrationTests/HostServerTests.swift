@@ -39,8 +39,8 @@ import XCTest
         /// the CycloneDDS domain, which the next test's participant joins, without the
         /// endpoints of a Fast DDS node. Its discovery readers were the ones to ask that
         /// node for its discovery data, and those of a later participant start at the end of
-        /// the first heartbeat (CycloneDDS 11). The next test then waited 10 s for the node's
-        /// service in vain, in one run of four.
+        /// the first heartbeat (CycloneDDS 0.10 and 11). The tests after it then waited for
+        /// the node's services in vain, for up to 50 s.
         private func start() async throws {
             context = try await host.makeContext()
             node = try await context.createNode(name: "server", namespace: "/hs/swift")
