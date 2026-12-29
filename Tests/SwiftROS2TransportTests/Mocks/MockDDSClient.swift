@@ -194,6 +194,135 @@ final class MockDDSClient: DDSClientProtocol, @unchecked Sendable {
         (reader as? MockDDSReaderHandle)?.markClosed()
     }
 
+    // Service request mapping: the readers a writer is matched with, the sequence
+    // numbers of its samples, and readers that also get a related sample identity.
+    private var matchedReaders: [String: [DDSDiscoveredEndpoint]] = [:]
+    private var lastSequenceNumbers: [String: Int64] = [:]
+    private var identityHandlers: [(topic: String, handler: (Data, UInt64, DDSSampleInfo) -> Void)] = []
+    private var writesRelatedIdentityValue = false
+    private var relatedWrites: [(topic: String, related: DDSSampleIdentity?, queries: Int)] = []
+    private var subscriptionQueries: [String: Int] = [:]
+    private var hiddenQueries: [String: Int] = [:]
+
+    /// Makes `matchedSubscriptions(writer:)` list no reader the next `queries` times it is
+    /// asked for a writer on `topic`: a reader that the writer has not matched yet.
+    func hideMatchedReaders(topic: String, forQueries queries: Int) {
+        lock.lock()
+        defer { lock.unlock() }
+        hiddenQueries[topic] = queries
+    }
+
+    /// How often `matchedSubscriptions(writer:)` had been asked for a writer on `topic`
+    /// when each sample was written to it through the sample-identity write, oldest first.
+    func subscriptionQueriesBeforeRelatedWrites(topic: String) -> [Int] {
+        lock.lock()
+        defer { lock.unlock() }
+        return relatedWrites.filter { $0.topic == topic }.map(\.queries)
+    }
+
+    /// Whether the mock stands for a CycloneDDS that can send a related sample identity.
+    func setWritesRelatedIdentity(_ value: Bool) {
+        lock.lock()
+        defer { lock.unlock() }
+        writesRelatedIdentityValue = value
+    }
+
+    var writesRelatedIdentity: Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        return writesRelatedIdentityValue
+    }
+
+    /// The related sample identity of each sample written to `topic` through the
+    /// sample-identity write, oldest first.
+    func relatedIdentities(topic: String) -> [DDSSampleIdentity?] {
+        lock.lock()
+        defer { lock.unlock() }
+        return relatedWrites.filter { $0.topic == topic }.map(\.related)
+    }
+
+    /// Sets what `matchedSubscriptions(writer:)` returns for writers on `topic`: readers
+    /// with these GUIDs and USER_DATA.
+    func setMatchedReaders(topic: String, _ readers: [(guid: [UInt8], userData: String)]) {
+        lock.lock()
+        defer { lock.unlock() }
+        matchedReaders[topic] = readers.map {
+            DDSDiscoveredEndpoint(
+                endpointGUID: $0.guid, participantGUID: Array($0.guid.prefix(12)) + [0, 0, 1, 0xC1],
+                topicName: topic, typeName: "", reliability: .reliable, durability: .volatile,
+                userData: Array($0.userData.utf8))
+        }
+    }
+
+    func matchedSubscriptions(writer: any DDSWriterHandle) -> [DDSDiscoveredEndpoint] {
+        lock.lock()
+        defer { lock.unlock() }
+        guard let mock = writer as? MockDDSWriterHandle else { return [] }
+        subscriptionQueries[mock.topic, default: 0] += 1
+        if let hidden = hiddenQueries[mock.topic], hidden > 0 {
+            hiddenQueries[mock.topic] = hidden - 1
+            return []
+        }
+        return matchedReaders[mock.topic] ?? []
+    }
+
+    /// Counts the samples of each topic's writer from 1, as CycloneDDS numbers them, and
+    /// keeps each sample's related sample identity.
+    func writeRawCDR(
+        writer: any DDSWriterHandle, data: Data, timestamp: UInt64, related: DDSSampleIdentity?,
+        willWrite: ((Int64) -> Void)?
+    ) throws {
+        let topic = (writer as? MockDDSWriterHandle)?.topic ?? "<unknown>"
+        let (sequenceNumber, canRelate): (Int64, Bool) = {
+            lock.lock()
+            defer { lock.unlock() }
+            guard related == nil || writesRelatedIdentityValue else { return (0, false) }
+            lastSequenceNumbers[topic, default: 0] += 1
+            relatedWrites.append((topic, related, subscriptionQueries[topic, default: 0]))
+            return (lastSequenceNumbers[topic, default: 0], true)
+        }()
+        guard canRelate else {
+            throw DDSError.writeFailed("the mock was not told it can send a related sample identity")
+        }
+        willWrite?(sequenceNumber)
+        try writeRawCDR(writer: writer, data: data, timestamp: timestamp)
+    }
+
+    func createRawReader(
+        topicName: String, typeName: String,
+        qos: DDSBridgeQoSConfig, userData: String?,
+        identityHandler: @escaping @Sendable (Data, UInt64, DDSSampleInfo) -> Void
+    ) throws -> any DDSReaderHandle {
+        // Also a plain reader, so `deliver(toTopic:)` reaches it with nothing beside
+        // the data.
+        let reader = try createRawReader(topicName: topicName, typeName: typeName, qos: qos, userData: userData) {
+            identityHandler($0, $1, DDSSampleInfo())
+        }
+        lock.lock()
+        defer { lock.unlock() }
+        identityHandlers.append((topicName, identityHandler))
+        return reader
+    }
+
+    /// Test helper: deliver a sample with a related sample identity, as a reply of
+    /// rmw_fastrtps_cpp has it, to the readers on `topic` that take one.
+    func deliver(toTopic topic: String, data: Data, relatedIdentity: DDSSampleIdentity) {
+        deliver(toTopic: topic, data: data, info: DDSSampleInfo(related: relatedIdentity))
+    }
+
+    /// Test helper: deliver a sample with what it carries beside its data, as a sample
+    /// of rmw_fastrtps_cpp has it, to the readers on `topic` that take that.
+    func deliver(toTopic topic: String, data: Data, info: DDSSampleInfo) {
+        let handlers: [(Data, UInt64, DDSSampleInfo) -> Void] = {
+            lock.lock()
+            defer { lock.unlock() }
+            return identityHandlers.filter { $0.topic == topic }.map { $0.handler }
+        }()
+        for handler in handlers {
+            handler(data, 0, info)
+        }
+    }
+
     /// Test helper: deliver a sample to readers on the given topic.
     func deliver(toTopic topic: String, data: Data, timestamp: UInt64) {
         let handlers: [(Data, UInt64) -> Void] = {

@@ -1,0 +1,173 @@
+diff --git a/src/core/ddsi/include/dds/ddsi/ddsi_serdata.h b/src/core/ddsi/include/dds/ddsi/ddsi_serdata.h
+index df6a669..e966275 100644
+--- a/src/core/ddsi/include/dds/ddsi/ddsi_serdata.h
++++ b/src/core/ddsi/include/dds/ddsi/ddsi_serdata.h
+@@ -158,6 +158,17 @@ typedef void (*ddsi_serdata_get_keyhash_t) (const struct ddsi_serdata *d, struct
+ typedef struct ddsi_serdata* (*ddsi_serdata_from_loan_t) (const struct ddsi_sertype *type, enum ddsi_serdata_kind kind, const char *sample, struct dds_loaned_sample *loaned_sample, bool will_require_cdr)
+   ddsrt_nonnull_all ddsrt_attribute_warn_unused_result;
+ 
++// SWIFT_ROS2_RELATED_SAMPLE_IDENTITY (swift-ros2): the related sample identity of a
++// sample that has one, the identity DDS-RPC puts in a sample's inline QoS
++// (PID_RELATED_SAMPLE_IDENTITY). rmw_fastrtps_cpp names a service request with it on the
++// reply, and the reader that waits for the reply on the request.
++// - writer_guid: the 16 bytes of the GUID as they are on the wire
++// - seq: the sequence number
++// - returns false for a sample that has none
++// The operation is optional: a serdata implementation that leaves it null has none.
++typedef bool (*ddsi_serdata_get_related_sample_identity_t) (const struct ddsi_serdata *d, unsigned char writer_guid[16], int64_t *seq)
++  ddsrt_nonnull_all;
++
+ // Used for constructing a serdata from data received on a PSMX
+ typedef struct ddsi_serdata* (*ddsi_serdata_from_psmx_t) (const struct ddsi_sertype *type, struct dds_loaned_sample *loaned_sample)
+   ddsrt_nonnull_all ddsrt_attribute_warn_unused_result;
+@@ -180,8 +191,10 @@ struct ddsi_serdata_ops {
+   ddsi_serdata_get_keyhash_t get_keyhash;
+   ddsi_serdata_from_loan_t from_loaned_sample;
+   ddsi_serdata_from_psmx_t from_psmx;
++  ddsi_serdata_get_related_sample_identity_t get_related_sample_identity;
+ };
+ 
++#define DDSI_SERDATA_HAS_RELATED_SAMPLE_IDENTITY 1
+ #define DDSI_SERDATA_HAS_PRINT 1
+ #define DDSI_SERDATA_HAS_FROM_SER_IOV 1
+ #define DDSI_SERDATA_HAS_GET_KEYHASH 1
+diff --git a/src/core/ddsi/include/dds/ddsi/ddsi_xqos.h b/src/core/ddsi/include/dds/ddsi/ddsi_xqos.h
+index fdc4256..ba284ee 100644
+--- a/src/core/ddsi/include/dds/ddsi/ddsi_xqos.h
++++ b/src/core/ddsi/include/dds/ddsi/ddsi_xqos.h
+@@ -69,6 +69,16 @@ typedef struct dds_property_qospolicy {
+   dds_binarypropertyseq_t binary_value;
+ } dds_property_qospolicy_t;
+ 
++/* SWIFT_ROS2_RETRIEVE_UNSEEN_SAMPLES (swift-ros2): a volatile reader with this property set
++   to "true" asks a writer that it newly matches for the samples that writer still keeps for
++   it, as a transient-local reader does.  Without it such a reader starts at the last
++   sequence number in the first heartbeat of a writer of another vendor, and so never gets a
++   sample that arrived before the writer's discovery data, or one that was still being
++   reassembled when that heartbeat came.  A Fast DDS writer answers with the samples it wrote
++   since it matched the reader, and with a gap for the older ones.  The property is not
++   propagated in discovery. */
++#define DDSI_PROP_READER_RETRIEVE_UNSEEN_SAMPLES "swift_ros2.reader.retrieve_unseen_samples"
++
+ typedef struct dds_durability_qospolicy {
+   dds_durability_kind_t kind;
+ } dds_durability_qospolicy_t;
+diff --git a/src/core/ddsi/src/ddsi_acknack.c b/src/core/ddsi/src/ddsi_acknack.c
+index 3eaec25..1ee1e2c 100644
+--- a/src/core/ddsi/src/ddsi_acknack.c
++++ b/src/core/ddsi/src/ddsi_acknack.c
+@@ -23,6 +23,7 @@
+ #include "ddsi__security_omg.h"
+ #include "ddsi__xqos.h"
+ #include "ddsi__xevent.h"
++#include "ddsi__vendor.h"
+ 
+ #define ACK_REASON_IN_FLAGS 0
+ 
+@@ -601,7 +602,13 @@ static struct ddsi_xmsg *make_preemptive_acknack (struct ddsi_xevent *ev, struct
+   ddsi_xmsg_submsg_init (msg, sm_marker, DDSI_RTPS_SMID_ACKNACK);
+   an->readerId = ddsi_hton_entityid (rwn->rd_guid.entityid);
+   an->writerId = ddsi_hton_entityid (pwr->e.guid.entityid);
+-  an->readerSNState.bitmap_base = ddsi_to_seqno (1);
++  /* SWIFT_ROS2_EPROSIMA_PREEMPTIVE_ACKNACK (swift-ros2):
++     A Fast DDS writer answers an AckNack with base 0, the pre-emptive form of its own readers,
++     with a heartbeat at once, and one with base 1 only when its heartbeat period (3 s by
++     default) has passed.  A reader that is out of sync waits for that heartbeat to ask for
++     the samples the writer keeps for it. */
++  const bool wants_heartbeat_now = ddsi_vendor_is_eprosima (pwr->c.vendor) && rwn->in_sync != PRMSS_SYNC;
++  an->readerSNState.bitmap_base = ddsi_to_seqno (wants_heartbeat_now ? 0 : 1);
+   an->readerSNState.numbits = 0;
+   ddsi_count_t * const countp =
+     (ddsi_count_t *) ((char *) an + offsetof (ddsi_rtps_acknack_t, bits) + DDSI_SEQUENCE_NUMBER_SET_BITS_SIZE (0));
+diff --git a/src/core/ddsi/src/ddsi_endpoint.c b/src/core/ddsi/src/ddsi_endpoint.c
+index 2df70b2..a693d74 100644
+--- a/src/core/ddsi/src/ddsi_endpoint.c
++++ b/src/core/ddsi/src/ddsi_endpoint.c
+@@ -1478,6 +1478,12 @@ static void reader_init_network_partition (struct ddsi_reader *rd)
+ }
+ #endif /* DDS_HAS_NETWORK_PARTITIONS */
+ 
++static bool reader_retrieves_unseen_samples (const dds_qos_t *xqos)
++{
++  const char *value;
++  return ddsi_xqos_find_prop (xqos, DDSI_PROP_READER_RETRIEVE_UNSEEN_SAMPLES, &value) && strcmp (value, "true") == 0;
++}
++
+ dds_return_t ddsi_new_reader (struct ddsi_reader **rd_out, const struct ddsi_guid *guid, const struct ddsi_guid *group_guid, struct ddsi_participant *pp, const char *topic_name, const struct ddsi_sertype *type, const struct dds_qos *xqos, struct ddsi_rhc *rhc, ddsi_status_cb_t status_cb, void * status_entity, struct ddsi_psmx_locators_set *psmx_locators)
+ {
+   /* see ddsi_new_writer for commenets */
+@@ -1521,7 +1527,8 @@ dds_return_t ddsi_new_reader (struct ddsi_reader **rd_out, const struct ddsi_gui
+    * used for handling transient local data.
+    */
+   rd->handle_as_transient_local = (rd->xqos->durability.kind == DDS_DURABILITY_TRANSIENT_LOCAL) ||
+-                                  (rd->e.guid.entityid.u == DDSI_ENTITYID_P2P_BUILTIN_PARTICIPANT_VOLATILE_SECURE_READER);
++                                  (rd->e.guid.entityid.u == DDSI_ENTITYID_P2P_BUILTIN_PARTICIPANT_VOLATILE_SECURE_READER) ||
++                                  reader_retrieves_unseen_samples (rd->xqos);
+   rd->type = ddsi_sertype_ref (type);
+   rd->request_keyhash = rd->type->request_keyhash;
+   rd->init_acknack_count = 1;
+diff --git a/src/core/ddsi/src/ddsi_transmit.c b/src/core/ddsi/src/ddsi_transmit.c
+index b51e2a6..3526107 100644
+--- a/src/core/ddsi/src/ddsi_transmit.c
++++ b/src/core/ddsi/src/ddsi_transmit.c
+@@ -54,6 +54,28 @@ static int have_reliable_subs (const struct ddsi_writer *wr)
+     return 1;
+ }
+ 
++// SWIFT_ROS2_RELATED_SAMPLE_IDENTITY (swift-ros2): add the related sample identity of a
++// sample that has one to the inline QoS, as PID_RELATED_SAMPLE_IDENTITY of RTPS 2.5 and as
++// the parameter Fast DDS had for it before (0x800f, the only one a Fast DDS older than 2.13
++// reads). The value is a GUID and a sequence number (int32 high, uint32 low).
++static void ddsi_xmsg_addpar_related_sample_identity (struct ddsi_xmsg *m, const struct ddsi_serdata *serdata)
++{
++  static const ddsi_parameterid_t pids[] = { 0x0083, 0x800f };
++  unsigned char guid[16];
++  int64_t seq;
++  if (serdata->ops->get_related_sample_identity == NULL || !serdata->ops->get_related_sample_identity (serdata, guid, &seq))
++    return;
++  const int32_t high = (int32_t) (seq >> 32);
++  const uint32_t low = (uint32_t) seq;
++  for (size_t i = 0; i < sizeof (pids) / sizeof (pids[0]); i++)
++  {
++    unsigned char *p = ddsi_xmsg_addpar (m, pids[i], 24);
++    memcpy (p, guid, 16);
++    memcpy (p + 16, &high, 4);
++    memcpy (p + 20, &low, 4);
++  }
++}
++
+ static dds_return_t ddsi_create_fragment_message_simple (struct ddsi_writer *wr, ddsi_seqno_t seq, struct ddsi_serdata *serdata, struct ddsi_xmsg **pmsg)
+ {
+ #define TEST_KEYHASH 0
+@@ -108,6 +130,7 @@ static dds_return_t ddsi_create_fragment_message_simple (struct ddsi_writer *wr,
+     ddsi_xmsg_addpar_keyhash (*pmsg, serdata, wr->force_md5_keyhash);
+   if (serdata->statusinfo)
+     ddsi_xmsg_addpar_statusinfo (*pmsg, serdata->statusinfo);
++  ddsi_xmsg_addpar_related_sample_identity (*pmsg, serdata);
+   if (ddsi_xmsg_addpar_sentinel_ifparam (*pmsg) > 0)
+   {
+     data = ddsi_xmsg_submsg_from_marker (*pmsg, sm_marker);
+@@ -248,18 +271,20 @@ dds_return_t ddsi_create_fragment_message (struct ddsi_writer *wr, ddsi_seqno_t
+   DDSRT_STATIC_ASSERT_CODE (DDSI_DATA_FLAG_INLINE_QOS == DDSI_DATAFRAG_FLAG_INLINE_QOS);
+   assert (!(ddcmn->smhdr.flags & DDSI_DATAFRAG_FLAG_INLINE_QOS));
+ 
+-  if (fragnum == 0)
+   {
+     int rc;
+     /* Adding parameters means potential reallocing, so sm, ddcmn now likely become invalid */
+-    if (wr->num_readers_requesting_keyhash > 0)
++    if (fragnum == 0 && wr->num_readers_requesting_keyhash > 0)
+     {
+       ddsi_xmsg_addpar_keyhash (*pmsg, serdata, wr->force_md5_keyhash);
+     }
+-    if (serdata->statusinfo)
++    if (fragnum == 0 && serdata->statusinfo)
+     {
+       ddsi_xmsg_addpar_statusinfo (*pmsg, serdata->statusinfo);
+     }
++    /* SWIFT_ROS2_RELATED_SAMPLE_IDENTITY: on every fragment, as Fast DDS sends it, because a
++       reader takes the inline QoS of the fragment that arrives first */
++    ddsi_xmsg_addpar_related_sample_identity (*pmsg, serdata);
+     rc = ddsi_xmsg_addpar_sentinel_ifparam (*pmsg);
+     if (rc > 0)
+     {

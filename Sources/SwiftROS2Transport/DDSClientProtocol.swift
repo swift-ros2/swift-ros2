@@ -79,6 +79,43 @@ package struct DDSBridgeQoSConfig: Sendable {
 
 // MARK: - Discovery snapshot
 
+/// What names one sample of a writer: the writer's GUID and the sequence number it
+/// gave the sample. A service reply of `rmw_fastrtps_cpp` carries the identity of the
+/// request it answers this way, beside its data (the related sample identity of
+/// DDS-RPC, in the sample's inline QoS).
+package struct DDSSampleIdentity: Sendable, Equatable {
+    /// The writer's 16-byte GUID, the form `dds_get_guid` returns.
+    package let writerGUID: [UInt8]
+    package let sequenceNumber: Int64
+
+    package init(writerGUID: [UInt8], sequenceNumber: Int64) {
+        self.writerGUID = writerGUID
+        self.sequenceNumber = sequenceNumber
+    }
+
+    /// The sequence number that names no sample (`SequenceNumber_t::unknown()` of RTPS:
+    /// high -1, low 0). A request of `rmw_fastrtps_cpp` carries it beside the GUID of
+    /// the reader that waits for the reply.
+    package static let unknownSequenceNumber = Int64(-1) << 32
+}
+
+/// What a sample of a service's request or reply topic carries beside its data.
+package struct DDSSampleInfo: Sendable, Equatable {
+    /// The sequence number the sample's writer gave it, or `nil` for a sample that did
+    /// not come from the network. With the writer's GUID it is the sample's own identity,
+    /// which a reply to a request of `rmw_fastrtps_cpp` names.
+    package let sequenceNumber: Int64?
+    /// The related sample identity in the sample's inline QoS, or `nil` for a sample
+    /// without one. On a reply of `rmw_fastrtps_cpp` it names the request; on a request
+    /// of `rmw_fastrtps_cpp` its GUID names the reader that waits for the reply.
+    package let related: DDSSampleIdentity?
+
+    package init(sequenceNumber: Int64? = nil, related: DDSSampleIdentity? = nil) {
+        self.sequenceNumber = sequenceNumber
+        self.related = related
+    }
+}
+
 /// One writer or reader of the domain as CycloneDDS discovery lists it (the builtin
 /// `DCPSPublication` and `DCPSSubscription` topics): the session's own endpoints, those of
 /// other participants in the process, and remote ones.
@@ -298,6 +335,57 @@ package protocol DDSClientProtocol: AnyObject {
     ///
     /// - Throws: ``DDSError/notConnected`` when there is no session.
     func discoverySnapshot() throws -> DDSDiscoverySnapshot
+
+    /// `createRawReader` whose handler also gets what each sample carries beside its
+    /// data: the reader of a service's requests or replies, which `rmw_fastrtps_cpp`
+    /// pairs with each other this way. The default passes an empty `DDSSampleInfo` for
+    /// every sample.
+    ///
+    /// Where the CycloneDDS can (the one with swift-ros2's patch), such a reader asks a
+    /// newly matched writer for the samples it still keeps for this reader: a request that
+    /// a client of `rmw_fastrtps_cpp` sent before this side knew the client's writer, and
+    /// a reply that a server on `rmw_fastrtps_cpp` announced, in a heartbeat, ahead of the
+    /// reply itself. A plain volatile reader starts after that heartbeat and loses both.
+    func createRawReader(
+        topicName: String,
+        typeName: String,
+        qos: DDSBridgeQoSConfig,
+        userData: String?,
+        identityHandler: @escaping @Sendable (Data, UInt64, DDSSampleInfo) -> Void
+    ) throws -> any DDSReaderHandle
+
+    /// The readers `writer` is matched with at this moment. A service client reads from
+    /// them which RMW its server runs on. The default lists none.
+    func matchedSubscriptions(writer: any DDSWriterHandle) -> [DDSDiscoveredEndpoint]
+
+    /// Whether a sample can be written with a related sample identity: whether the
+    /// CycloneDDS underneath puts one in a sample's inline QoS. A stock CycloneDDS has
+    /// no way to; the one of swift-ros2's Apple binaries is patched to. The default is
+    /// `false`.
+    var writesRelatedIdentity: Bool { get }
+
+    /// `writeRawCDR` for the sample-identity mapping of a service.
+    ///
+    /// - Parameters:
+    ///   - related: The related sample identity to send in the sample's inline QoS, or
+    ///     `nil` for none: on a reply the identity of the request, on a request the GUID
+    ///     of the reader that waits for the reply.
+    ///   - willWrite: For a writer whose samples are answered by their identity: called
+    ///     with the sequence number the sample is about to get, before the sample can
+    ///     reach a reader, so the caller can file the number first and a reply never
+    ///     finds it missing. It runs under the writer's lock and must not call the
+    ///     client.
+    /// - Throws: ``DDSError/writeFailed(_:)``, also when `related` is given and
+    ///   `writesRelatedIdentity` is `false`, and when `willWrite` is given and the
+    ///   writer's sequence numbers are not known: after a failed write of this writer,
+    ///   or in the default, which knows none.
+    func writeRawCDR(
+        writer: any DDSWriterHandle,
+        data: Data,
+        timestamp: UInt64,
+        related: DDSSampleIdentity?,
+        willWrite: ((Int64) -> Void)?
+    ) throws
 }
 
 extension DDSClientProtocol {
@@ -313,6 +401,42 @@ extension DDSClientProtocol {
 
     /// Default: unknown. CycloneDDS-backed conformers report the real count.
     package func publicationMatchedCount(writer: any DDSWriterHandle) -> Int? { nil }
+
+    /// Default: nothing is known of a sample but its data.
+    package func createRawReader(
+        topicName: String,
+        typeName: String,
+        qos: DDSBridgeQoSConfig,
+        userData: String?,
+        identityHandler: @escaping @Sendable (Data, UInt64, DDSSampleInfo) -> Void
+    ) throws -> any DDSReaderHandle {
+        try createRawReader(topicName: topicName, typeName: typeName, qos: qos, userData: userData) {
+            identityHandler($0, $1, DDSSampleInfo())
+        }
+    }
+
+    /// Default: no matched reader is known.
+    package func matchedSubscriptions(writer: any DDSWriterHandle) -> [DDSDiscoveredEndpoint] { [] }
+
+    /// Default: no sample can carry a related sample identity.
+    package var writesRelatedIdentity: Bool { false }
+
+    /// Default: neither a related sample identity nor the sequence numbers of a writer.
+    package func writeRawCDR(
+        writer: any DDSWriterHandle,
+        data: Data,
+        timestamp: UInt64,
+        related: DDSSampleIdentity?,
+        willWrite: ((Int64) -> Void)?
+    ) throws {
+        guard related == nil else {
+            throw DDSError.writeFailed("this DDS client cannot send a related sample identity")
+        }
+        guard willWrite == nil else {
+            throw DDSError.writeFailed("this DDS client does not know its writers' sequence numbers")
+        }
+        try writeRawCDR(writer: writer, data: data, timestamp: timestamp)
+    }
 
     /// Default: unknown, so the session does not announce its nodes.
     package func participantGUID() -> [UInt8]? { nil }

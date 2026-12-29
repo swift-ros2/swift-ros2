@@ -75,7 +75,7 @@ let answer = try await node.typeDescription(
     of: topic.typeName, typeHash: hash, fromNode: publisher.nodeName, namespace: publisher.nodeNamespace)
 ```
 
-`DynamicMessageType(answer.typeDescription, sources: answer.typeSources)`, of the `SwiftROS2Dynamic` product of swift-ros2-rosidl, makes a type of the answer that reads what a raw subscription delivers and writes what a raw client sends. On wire DDS only a node on `rmw_cyclonedds_cpp` can be asked, as with every service. RCL cannot ask.
+`DynamicMessageType(answer.typeDescription, sources: answer.typeSources)`, of the `SwiftROS2Dynamic` product of swift-ros2-rosidl, makes a type of the answer that reads what a raw subscription delivers and writes what a raw client sends. On wire DDS a node on `rmw_cyclonedds_cpp` or on `rmw_fastrtps_cpp` can be asked, as with every service. RCL cannot ask.
 
 ### Subscription delivery
 

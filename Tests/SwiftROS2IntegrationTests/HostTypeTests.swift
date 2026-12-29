@@ -13,8 +13,8 @@ import XCTest
     ///
     ///     Scripts/host-graph/check.sh rmw_zenoh_cpp swift test --filter HostTypeTests
     ///
-    /// Not over rmw_fastrtps_cpp: the services of CycloneDDS and Fast DDS do not reach each
-    /// other, because the two carry the identity of a request in different places.
+    /// Over rmw_fastrtps_cpp too: a DDS client writes its request the way the server it is
+    /// matched with reads it (`HostServiceTests`).
     final class HostTypeTests: XCTestCase {
         /// The part of the JSON of `Scripts/host-graph/report.py` that has hashes.
         private struct Report: Decodable {
@@ -31,7 +31,6 @@ import XCTest
         /// backend cannot ask for a type.
         private static func host(asking: Bool) throws -> Host {
             let host = try Host()
-            try XCTSkipIf(host.environment["ROS2_HOST_RMW"] == "rmw_fastrtps_cpp", "Fast DDS answers no CycloneDDS")
             #if SWIFT_ROS2_RCL
                 let isRcl = (host.environment["ROS2_HOST_LOCATOR"] ?? "").isEmpty
                 try XCTSkipIf(asking && isRcl, "RCL has no support for the type of the question")

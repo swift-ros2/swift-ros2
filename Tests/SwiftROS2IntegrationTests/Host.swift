@@ -24,8 +24,18 @@ import XCTest
                 throw XCTSkip("Run through Scripts/host-graph/check.sh, which starts ROS 2 nodes")
             }
             let locator = environment["ROS2_HOST_LOCATOR"] ?? ""
-            transport =
-                locator.isEmpty ? .ddsMulticast(domainId: domainId) : .zenoh(locator: locator, domainId: domainId)
+            // The nodes on another machine, where multicast does not reach them: its
+            // addresses, separated by commas, as the peers of a DDS session.
+            let peers = (environment["ROS2_HOST_DDS_PEERS"] ?? "").split(separator: ",").map {
+                DDSPeer.peer(address: String($0), domainId: domainId)
+            }
+            if !locator.isEmpty {
+                transport = .zenoh(locator: locator, domainId: domainId)
+            } else if !peers.isEmpty {
+                transport = .ddsUnicast(peers: peers, domainId: domainId)
+            } else {
+                transport = .ddsMulticast(domainId: domainId)
+            }
             distro = try XCTUnwrap(environment["ROS2_HOST_DISTRO"].flatMap(ROS2Distro.init))
         }
 

@@ -222,6 +222,17 @@ patch_sources() {
       && ! git -C "$cdds_src" apply --reverse --check "$pad_patch" 2>/dev/null; then
     git -C "$cdds_src" apply "$pad_patch"
   fi
+  # The wire .dds transport's services in the request mapping of rmw_fastrtps_cpp:
+  # CycloneDDS puts a sample's related sample identity in its inline QoS (a client
+  # names its reply reader with it, a server the request it answers), a reader of
+  # requests asks a writer for what it sent before it was known, and a Fast DDS
+  # writer is asked for its heartbeat at once. Same content as the commit of the
+  # wire fork (swift-ros2/cyclonedds), ported to 11.0.1. Applied like the padding.
+  local identity_patch="$ROOT/Scripts/ros2/patches/cyclonedds/0002-ddsi-sample-identity-request-mapping.patch"
+  if [[ "$RMW_VARIANT" == cyclonedds ]] \
+      && ! git -C "$cdds_src" apply --reverse --check "$identity_patch" 2>/dev/null; then
+    git -C "$cdds_src" apply "$identity_patch"
+  fi
 
   local f="$SRC/eclipse-cyclonedds/cyclonedds/src/ddsrt/src/ifaddrs/posix/ifaddrs.c"
   # Lyrical's cyclonedds (11.x) already guards that branch with !TARGET_OS_IPHONE, so the stub below would redefine guess_iftype and hide <net/if_dl.h> (LLADDR) on iOS; skip it there.
@@ -359,6 +370,8 @@ patch_sources() {
   if [[ "$RMW_VARIANT" == cyclonedds ]]; then
     git -C "$cdds_src" apply --reverse --check "$pad_patch" \
       || { echo "patch_sources: the CycloneDDS UDP padding is not applied" >&2; return 1; }
+    git -C "$cdds_src" apply --reverse --check "$identity_patch" \
+      || { echo "patch_sources: the CycloneDDS sample-identity request mapping is not applied" >&2; return 1; }
   fi
 }
 

@@ -9,6 +9,11 @@
 // The 16-byte request header (`guid`, `seq`) is rmw_cyclonedds_cpp's
 // `cdds_request_header_t`; the server echoes it verbatim, which is what
 // correlates a reply to the original request.
+//
+// rmw_fastrtps_cpp has no such header: a reply names its request in the sample's inline
+// QoS (see DDSRequestMapping). A client here calls a server of either mapping. A server
+// here answers a client of rmw_fastrtps_cpp where CycloneDDS can send that inline QoS
+// (DDSClientProtocol.writesRelatedIdentity), and drops its requests where it cannot.
 
 import Foundation
 import SwiftROS2Wire
@@ -66,8 +71,8 @@ extension DDSTransportSession {
                 typeName: names.requestTypeName,
                 qos: cfg,
                 userData: requestUserData,
-                handler: { [weak server] data, timestamp in
-                    server?.handleIncomingRequest(data: data, timestamp: timestamp)
+                identityHandler: { [weak server] data, _, info in
+                    server?.handleIncomingRequest(data: data, info: info)
                 }
             )
         } catch {
@@ -113,27 +118,15 @@ extension DDSTransportSession {
         // answers a request (see DDSClientServiceID).
         let clientId = DDSClientServiceID.make()
 
-        // Request writer (client → server).
-        let requestUserData = DDSClientServiceID.clientUserData(
-            id: clientId, typeHashUserData: codec.userDataString(typeHash: requestTypeHash))
-        let requestWriter = try client.createRawWriter(
-            topicName: names.requestTopic,
-            typeName: names.requestTypeName,
-            qos: cfg,
-            userData: requestUserData
-        )
-
         // 8 random bytes: rmw_cyclonedds_cpp echoes `guid` verbatim and we only
         // use it to recognise our own replies.
         let writerGuid = Array(GIDManager.randomGid().prefix(RMWRequestId.guidByteCount))
-        let serviceClient = DDSTransportServiceClientImpl(
-            client: client,
-            requestWriter: requestWriter,
-            name: name,
-            writerGuid: writerGuid
-        )
+        let serviceClient = DDSTransportServiceClientImpl(client: client, name: name, writerGuid: writerGuid)
 
-        // Reply reader (server → client).
+        // Reply reader (server → client), before the request writer: a server on
+        // rmw_fastrtps_cpp answers a request of ours without waiting for its reply writer to
+        // match our reader, so it should hear of the reader first. Discovery announces
+        // endpoints in the order they were made.
         let replyUserData = DDSClientServiceID.clientUserData(
             id: clientId, typeHashUserData: codec.userDataString(typeHash: responseTypeHash))
         let replyReader: any DDSReaderHandle
@@ -143,18 +136,33 @@ extension DDSTransportSession {
                 typeName: names.replyTypeName,
                 qos: cfg,
                 userData: replyUserData,
-                handler: { [weak serviceClient] data, timestamp in
-                    serviceClient?.handleIncomingReply(data: data, timestamp: timestamp)
+                identityHandler: { [weak serviceClient] data, _, info in
+                    serviceClient?.handleIncomingReply(data: data, info: info)
                 }
             )
         } catch {
-            client.destroyWriter(requestWriter)
             if let e = error as? DDSError {
                 throw TransportError.subscriberCreationFailed(e.errorDescription ?? "\(e)")
             }
             throw error
         }
         serviceClient.attachReplyReader(replyReader)
+
+        // Request writer (client → server).
+        let requestUserData = DDSClientServiceID.clientUserData(
+            id: clientId, typeHashUserData: codec.userDataString(typeHash: requestTypeHash))
+        do {
+            serviceClient.attachRequestWriter(
+                try client.createRawWriter(
+                    topicName: names.requestTopic,
+                    typeName: names.requestTypeName,
+                    qos: cfg,
+                    userData: requestUserData
+                ))
+        } catch {
+            client.destroyReader(replyReader)
+            throw error
+        }
 
         appendServiceClient(serviceClient)
         return serviceClient
@@ -200,6 +208,7 @@ final class DDSTransportServiceServerImpl: TransportService, @unchecked Sendable
     private let replyTopic: String
     package let name: String
     private let handler: @Sendable (Data) async throws -> Data
+    private let exchange: DDSReplyExchange
     private let lock = NSLock()
     private var closed = false
 
@@ -222,6 +231,7 @@ final class DDSTransportServiceServerImpl: TransportService, @unchecked Sendable
         self.replyTopic = replyTopic
         self.name = name
         self.handler = handler
+        self.exchange = DDSReplyExchange(client: client)
     }
 
     func attachRequestReader(_ reader: any DDSReaderHandle) {
@@ -230,33 +240,26 @@ final class DDSTransportServiceServerImpl: TransportService, @unchecked Sendable
         lock.unlock()
     }
 
-    /// Called from the DDS reader thread. Decodes the sample-identity prefix,
-    /// hands the user CDR to the user handler, and writes the reply with the
-    /// same `RMWRequestId`.
-    func handleIncomingRequest(data: Data, timestamp: UInt64) {
-        let parsedId: RMWRequestId
-        let userRequestCDR: Data
-        do {
-            (parsedId, userRequestCDR) = try SampleIdentityPrefix.decode(wirePayload: data)
-        } catch {
-            // Drop malformed request silently; the wire layer is best-effort.
-            return
-        }
+    /// Called from the DDS reader thread. Reads the request in the mapping it came in,
+    /// hands the user CDR to the user handler, and writes the reply in the same mapping.
+    func handleIncomingRequest(data: Data, info: DDSSampleInfo) {
+        // A sample that is no request, or one whose reply could not be written, is
+        // dropped silently; the wire layer is best-effort.
+        guard let request = exchange.take(data: data, info: info) else { return }
 
         let captured = (
-            client: client, writer: replyWriterSnapshot(), topic: replyTopic, name: name,
+            exchange: exchange, writer: replyWriterSnapshot(), topic: replyTopic, name: name,
             handler: handler
         )
         // Detached so the user handler runs on the global executor regardless
         // of the DDS reader thread's task-local context. Linux x86_64 / aarch64
         // under `swift test --parallel` had unstructured `Task { ... }`
         // starving here; detached scheduling clears the issue.
-        Task.detached(priority: .userInitiated) { [captured, parsedId, userRequestCDR] in
+        Task.detached(priority: .userInitiated) { [captured, request] in
             do {
-                let userReplyCDR = try await captured.handler(userRequestCDR)
-                let wire = SampleIdentityPrefix.encode(requestId: parsedId, userCDR: userReplyCDR)
+                let userReplyCDR = try await captured.handler(request.requestCDR)
                 if let w = captured.writer {
-                    try? captured.client.writeRawCDR(writer: w, data: wire, timestamp: 0)
+                    try? await captured.exchange.reply(userReplyCDR, to: request, writer: w)
                 }
             } catch {
                 // User handler threw — best-effort drop. Future enhancement: surface as a
@@ -301,10 +304,7 @@ final class DDSTransportServiceClientImpl: TransportClient, @unchecked Sendable 
     private var requestWriter: (any DDSWriterHandle)?
     private var replyReader: (any DDSReaderHandle)?
     package let name: String
-    private let writerGuid: [UInt8]
-    private let pending = ClientPendingTable()
-    private let seqLock = NSLock()
-    private var nextSeq: Int64 = 0
+    private let exchange: DDSRequestExchange
     private let lock = NSLock()
     private var closed = false
 
@@ -315,22 +315,23 @@ final class DDSTransportServiceClientImpl: TransportClient, @unchecked Sendable 
         return (requestWriter?.isActive ?? false) && (replyReader?.isActive ?? false)
     }
 
-    init(
-        client: any DDSClientProtocol,
-        requestWriter: any DDSWriterHandle,
-        name: String,
-        writerGuid: [UInt8]
-    ) {
+    init(client: any DDSClientProtocol, name: String, writerGuid: [UInt8]) {
         self.client = client
-        self.requestWriter = requestWriter
         self.name = name
-        self.writerGuid = writerGuid
+        self.exchange = DDSRequestExchange(client: client, headerGuid: writerGuid)
+    }
+
+    func attachRequestWriter(_ writer: any DDSWriterHandle) {
+        lock.lock()
+        requestWriter = writer
+        lock.unlock()
     }
 
     func attachReplyReader(_ reader: any DDSReaderHandle) {
         lock.lock()
         replyReader = reader
         lock.unlock()
+        exchange.attach(replyReader: reader)
     }
 
     /// Returns once the server is reachable both ways: our request writer has
@@ -346,6 +347,10 @@ final class DDSTransportServiceClientImpl: TransportClient, @unchecked Sendable 
             return ([w], [r])
         }
         if !matched { throw TransportError.requestTimeout(timeout) }
+        lock.lock()
+        let writer = closed ? nil : requestWriter
+        lock.unlock()
+        if let writer { exchange.noteServers(writer: writer) }
     }
 
     package func call(requestCDR: Data, timeout: Duration) async throws -> Data {
@@ -360,36 +365,12 @@ final class DDSTransportServiceClientImpl: TransportClient, @unchecked Sendable 
             throw TransportError.sessionClosed
         }
 
-        let seq: Int64 = {
-            seqLock.lock()
-            defer { seqLock.unlock() }
-            nextSeq += 1
-            return nextSeq
-        }()
-
-        let id = RMWRequestId(writerGuid: writerGuid, sequenceNumber: seq)
-        let wire = SampleIdentityPrefix.encode(requestId: id, userCDR: requestCDR)
-
-        return try await pending.awaitReply(seq: seq, timeout: timeout) {
-            try self.client.writeRawCDR(writer: writer, data: wire, timestamp: 0)
-        }
+        return try await exchange.call(writer: writer, requestCDR: requestCDR, timeout: timeout)
     }
 
     /// Called from the DDS reader thread.
-    func handleIncomingReply(data: Data, timestamp: UInt64) {
-        let parsedId: RMWRequestId
-        let userReplyCDR: Data
-        do {
-            (parsedId, userReplyCDR) = try SampleIdentityPrefix.decode(wirePayload: data)
-        } catch {
-            return
-        }
-        // Filter on writerGuid so this client only consumes its own replies.
-        guard parsedId.writerGuid == writerGuid else { return }
-        let seq = parsedId.sequenceNumber
-        Task { [pending] in
-            await pending.resolve(seq: seq, with: .success(userReplyCDR))
-        }
+    func handleIncomingReply(data: Data, info: DDSSampleInfo) {
+        exchange.handleReply(data: data, info: info)
     }
 
     package func close() throws {
@@ -405,9 +386,7 @@ final class DDSTransportServiceClientImpl: TransportClient, @unchecked Sendable 
         replyReader = nil
         lock.unlock()
 
-        Task { [pending] in
-            await pending.failAll(TransportError.sessionClosed)
-        }
+        exchange.failAll(TransportError.sessionClosed)
 
         if let r = r {
             client.destroyReader(r)
