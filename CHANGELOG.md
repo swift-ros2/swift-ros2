@@ -7,6 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [3.6.0-rc.2] - 2026-12-29
+
+Release candidate for 3.6.0 that brings the 3.6.0-rc.1 changes to Apple platforms: with this tag `Package.swift` points `CCycloneDDS` and `CRos2` at the assets that 3.6.0-rc.1 built. No public declaration changes. The release carries the four xcframeworks of 3.6.0-rc.1 unchanged, because nothing they are built from changed. Until 3.6.0, depend on it with `exact: "3.6.0-rc.2"`; `from: "3.6.0"` resolves only once 3.6.0 is tagged.
+
+### Changed
+
+- **Apple builds link `CCycloneDDS` and `CRos2` from the 3.6.0-rc.1 assets.** iOS, macOS, Mac Catalyst and visionOS get what the 3.6.0-rc.1 entry lists for the CycloneDDS in them (0.10.5 in `CCycloneDDS`, 11.0.1 in `CRos2`): clients and servers that work with nodes on `rmw_fastrtps_cpp`, and small messages of fixed size that reach them. `CZenohPico` keeps the 3.3.0-rc.1 assets and `CRos2Zenoh` the 2.3.0 assets, because what they are built from did not change.
+
 ## [3.6.0-rc.1] - 2026-12-29
 
 Release candidate for 3.6.0, a minor release: over wire DDS, services and actions cross to and from nodes on `rmw_fastrtps_cpp`, the default RMW of ROS 2, and small messages of fixed size reach them from Apple platforms. No public declaration changes. The release workflow builds all four xcframeworks for this tag, because the CycloneDDS in `CCycloneDDS` and in `CRos2` changes. Until `Package.swift` points at the new assets, Apple builds keep the CycloneDDS of the earlier ones: there a client calls a Fast DDS server without the CycloneDDS changes below, a server does not answer a Fast DDS client, and small messages are still lost.

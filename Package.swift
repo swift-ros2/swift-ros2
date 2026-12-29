@@ -120,11 +120,15 @@ let canBuildDDS: Bool = {
 }()
 
 let releaseBaseURL = "https://github.com/swift-ros2/swift-ros2/releases/download/2.3.0"
-// CZenohPico comes from a newer release than the other binary targets: 3.3.0-rc.1
-// built it from the swift-ros2 fork of zenoh-pico (1.10.2 with the fork's fixes and
-// 16 KB unicast batches), the commit that tag pins in vendor/zenoh-pico. The other
-// xcframeworks are unchanged.
+// CZenohPico comes from 3.3.0-rc.1, which built it from the swift-ros2 fork of
+// zenoh-pico (1.10.2 with the fork's fixes and 16 KB unicast batches), the commit
+// that tag pins in vendor/zenoh-pico.
 let zenohPicoReleaseBaseURL = "https://github.com/swift-ros2/swift-ros2/releases/download/3.3.0-rc.1"
+// The two binary targets with a CycloneDDS in them, CCycloneDDS (0.10.5) and CRos2
+// (11.0.1), come from 3.6.0-rc.1: requests and replies that rmw_fastrtps_cpp reads,
+// and the padding of short datagrams as an RTPS PAD submessage. CRos2Zenoh has no
+// CycloneDDS and stays on releaseBaseURL.
+let cycloneDDSReleaseBaseURL = "https://github.com/swift-ros2/swift-ros2/releases/download/3.6.0-rc.1"
 
 // Native-rcl backend. Apple: in the build graph BY DEFAULT — the prebuilt
 // CRos2(.Zenoh) xcframework resolves from the release URL, selected by
@@ -573,8 +577,8 @@ if canBuildDDS {
         } else {
             return .binaryTarget(
                 name: "CCycloneDDS",
-                url: "\(releaseBaseURL)/CCycloneDDS.xcframework.zip",
-                checksum: "ff4af2fd71fd8e4467a93190401fdad91be5866f2f076c9c44d0324db40eb3a6"
+                url: "\(cycloneDDSReleaseBaseURL)/CCycloneDDS.xcframework.zip",
+                checksum: "404eccc9b562f3de6b034be5d9dd10bf89d08d2034fab552f97198be1214f2f6"
             )
         }
     }()
@@ -838,8 +842,8 @@ if enableRcl {
         targets.append(
             .binaryTarget(
                 name: "CRos2",
-                url: "\(releaseBaseURL)/CRos2.xcframework.zip",
-                checksum: "cfa9aa335720ea2515ab2717d324a739841f81a5101187949811f82c5805d51e"
+                url: "\(cycloneDDSReleaseBaseURL)/CRos2.xcframework.zip",
+                checksum: "5ee17fdcd318805990afb01263a7a88489567fac639ab1538ed384c63b2a0601"
             ))
     }
     // rmw_cyclonedds_cpp / rcpputils in CRos2 are C++, so every target
