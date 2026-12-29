@@ -411,7 +411,7 @@ jobs:
               testCallsAtOnceGetTheirOwnAnswers testTwoClientsOfOneService testAReplyAfterItsCallTimedOut
               testTheFirstCallOfANewClient testTheFirstCallOfANewParticipant testCallsOfDescribedTypes
               testALargeReplyAndALargeRequest testAnActionGoal testAnActionGoalIsCancelled
-              testAServiceIsCalled
+              testAServiceIsCalled testSmallMessagesWrittenAtOnceArrive
             )
             # The node as the client of a server here. This job's CycloneDDS is the one of ROS
             # 2, which cannot put a related sample identity on a reply: over rmw_fastrtps_cpp
@@ -455,7 +455,7 @@ jobs:
           for test in testCallsAtOnceGetTheirOwnAnswers testTwoClientsOfOneService testTheFirstCallOfANewClient \
             testTheFirstCallOfANewParticipant testALargeReplyAndALargeRequest testAnActionGoal testAnActionGoalIsCancelled \
             testAServiceIsCalled testTheFirstRequestOfANewClient testALargeRequestIsServedWithALargeReply \
-            testAnActionGoalIsServed testAServedActionGoalIsCancelled; do
+            testAnActionGoalIsServed testAServedActionGoalIsCancelled testSmallMessagesWrittenAtOnceArrive; do
             grep -q "$test' passed" "$log" || { echo "::error::$test did not pass on the fork's CycloneDDS"; failed=1; }
           done
           # A client that starts while the node still holds replies for one that was killed.
@@ -502,7 +502,7 @@ jobs:
           for test in testCallsAtOnceGetTheirOwnAnswers testTwoClientsOfOneService testTheFirstCallOfANewClient \
             testTheFirstCallOfANewParticipant testALargeReplyAndALargeRequest testAnActionGoal testAnActionGoalIsCancelled \
             testAServiceIsCalled testTheFirstRequestOfANewClient testALargeRequestIsServedWithALargeReply \
-            testAnActionGoalIsServed testAServedActionGoalIsCancelled; do
+            testAnActionGoalIsServed testAServedActionGoalIsCancelled testSmallMessagesWrittenAtOnceArrive; do
             grep -q "$test' passed" "$log" || { echo "::error::$test did not pass on the patched CycloneDDS 11"; failed=1; }
           done
           ROS2_HOST_SERVICES=1 timeout -k 10 300 Scripts/host-graph/check.sh rmw_fastrtps_cpp \

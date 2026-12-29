@@ -2,6 +2,7 @@ import Foundation
 import SwiftROS2
 import SwiftROS2Dynamic
 import SwiftROS2ExampleInterfaces
+import SwiftROS2TestFixtures
 import SwiftROS2TestSupport
 import TypeDescriptionInterfaces
 import XCTest
@@ -320,6 +321,50 @@ import XCTest
             listening.cancel()
             XCTAssertFalse(feedback.value.isEmpty)
             XCTAssertEqual(feedback.value.last, feedback.value.last.map { Array(result.sequence.prefix($0.count)) })
+        }
+
+        /// Messages of a fixed size below 128 bytes, written at once: the last ones leave in a
+        /// datagram that ends with them. The CycloneDDS of the Apple binaries fills a datagram
+        /// up to 128 bytes, and a reader of rmw_fastrtps_cpp refuses a message of a fixed-size
+        /// type that grew with it: every best-effort one, and most reliable ones of a burst.
+        func testSmallMessagesWrittenAtOnceArrive() async throws {
+            let counter = try await node.createClient(AddTwoIntsSrv.self, name: "/hs/count_small")
+            try await counter.waitForService(timeout: .seconds(10))
+            let reliabilities: [(topic: String, reliability: QoSProfile.Reliability)] = [
+                ("/hs/small_best_effort", .bestEffort), ("/hs/small_reliable", .reliable),
+            ]
+            for (index, (topic, reliability)) in reliabilities.enumerated() {
+                func count() async throws -> Int64 {
+                    try await counter.call(.init(a: Int64(index), b: 0), timeout: .seconds(10)).sum
+                }
+                let publisher = try await node.createPublisher(
+                    Vector3.self, topic: topic,
+                    qos: QoSProfile(reliability: reliability, durability: .volatile, history: .keepLast(100)))
+                // Matched once something arrives; 100 ms apart, a reliable one is followed by a heartbeat.
+                var before: Int64 = 0
+                for _ in 0..<100 where before == 0 {
+                    try publisher.publish(Vector3(x: 0, y: 0, z: 0))
+                    try await Task.sleep(for: .milliseconds(100))
+                    before = try await count()
+                }
+                XCTAssertGreaterThan(before, 0, "nothing arrived on \(topic)")
+                // What was still on its way before the burst.
+                try await Task.sleep(for: .milliseconds(300))
+                before = try await count()
+
+                for i in 0..<100 { try publisher.publish(Vector3(x: Double(i), y: 1, z: 2)) }
+                var arrived: Int64 = 0
+                for _ in 0..<50 where arrived < 100 {
+                    try await Task.sleep(for: .milliseconds(100))
+                    arrived = try await count() - before
+                }
+                if reliability == .reliable {
+                    XCTAssertEqual(arrived, 100, topic)
+                } else {
+                    // Best effort: a busy machine may drop a few.
+                    XCTAssertGreaterThanOrEqual(arrived, 80, topic)
+                }
+            }
         }
 
         /// A goal cancelled while it runs.

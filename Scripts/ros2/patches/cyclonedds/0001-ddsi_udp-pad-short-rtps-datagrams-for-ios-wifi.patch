@@ -1,18 +1,18 @@
 diff --git a/src/core/ddsi/src/ddsi_udp.c b/src/core/ddsi/src/ddsi_udp.c
-index 7db3f948..7bc67260 100644
+index 7db3f948..810e0e57 100644
 --- a/src/core/ddsi/src/ddsi_udp.c
 +++ b/src/core/ddsi/src/ddsi_udp.c
-@@ -279,6 +279,53 @@ static dds_return_t ddsi_udp_conn_write (struct ddsi_tran_conn * conn_cmn, const
+@@ -279,6 +279,63 @@ static dds_return_t ddsi_udp_conn_write (struct ddsi_tran_conn * conn_cmn, const
    };
    (void) flags; // in case ! DDSRT_MSGHDR_FLAGS
  
-+  // SWIFT_ROS2_IOS_UDP_PAD — swift-ros2/cyclonedds 7290b22e, ported to 11.0.1.
++  // SWIFT_ROS2_IOS_UDP_PAD — the padding of swift-ros2/cyclonedds, ported to 11.0.1.
 +  // iOS Wi-Fi truncates short UDP datagrams (64 -> 56 bytes observed), which
 +  // breaks the RTPS HEARTBEAT/ACKNACK exchange of reliable SEDP. Linearize a
-+  // datagram shorter than 128 bytes, zero-pad it to 128, and set the last
-+  // submessage's octetsToNextHeader to 0 so the receiver reads the padding as
-+  // part of that submessage. Trailing zeros after PID_SENTINEL are harmless in
-+  // the PL_CDR payloads of SPDP/SEDP.
++  // datagram shorter than 128 bytes and fill it up to 128 with an RTPS PAD
++  // submessage, which every receiver skips. The submessages in front of it keep
++  // their size: a DATA stretched over the padding has a larger payload, and Fast
++  // DDS refuses a payload larger than a fixed-size type can have.
 +#define SWIFT_ROS2_UDP_PAD_THRESHOLD 128
 +#define SWIFT_ROS2_RTPS_HEADER_SIZE 20
 +  uint8_t padbuf[SWIFT_ROS2_UDP_PAD_THRESHOLD];
@@ -23,29 +23,39 @@ index 7db3f948..7bc67260 100644
 +      total += msgfrags->iov[i].iov_len;
 +    if (total > SWIFT_ROS2_RTPS_HEADER_SIZE + DDSI_RTPS_SUBMESSAGE_HEADER_SIZE && total < SWIFT_ROS2_UDP_PAD_THRESHOLD)
 +    {
++      // Linearize all iovecs
++      memset (padbuf, 0, sizeof (padbuf));
 +      size_t off = 0;
-+      for (size_t i = 0; i < msgfrags->niov; i++)
-+      {
++      for (size_t i = 0; i < msgfrags->niov; i++) {
 +        memcpy (padbuf + off, msgfrags->iov[i].iov_base, msgfrags->iov[i].iov_len);
 +        off += msgfrags->iov[i].iov_len;
 +      }
-+      size_t last_sm = SWIFT_ROS2_RTPS_HEADER_SIZE;
++      // A submessage header starts on a multiple of 4 bytes.
++      const size_t pad_sm = (off + 3) & ~(size_t) 3;
++      // Find the last submessage. If it runs to the end of the message
++      // (octetsToNextHeader 0), give it its size, so that it ends before the PAD.
 +      size_t pos = SWIFT_ROS2_RTPS_HEADER_SIZE;
 +      while (pos + DDSI_RTPS_SUBMESSAGE_HEADER_SIZE <= off)
 +      {
-+        last_sm = pos;
 +        uint16_t otn;
 +        memcpy (&otn, &padbuf[pos + 2], sizeof (otn));
-+        if (otn == 0)
++        const bool to_end = (otn == 0 && padbuf[pos] != DDSI_RTPS_SMID_PAD && padbuf[pos] != DDSI_RTPS_SMID_INFO_TS);
++        const size_t next = pos + DDSI_RTPS_SUBMESSAGE_HEADER_SIZE + otn;
++        if (to_end || (next >= off && next != pad_sm))
++        {
++          otn = (uint16_t) (pad_sm - pos - DDSI_RTPS_SUBMESSAGE_HEADER_SIZE);
++          memcpy (&padbuf[pos + 2], &otn, sizeof (otn));
 +          break;
-+        size_t next = pos + DDSI_RTPS_SUBMESSAGE_HEADER_SIZE + otn;
-+        if (next >= off)
-+          break;
++        }
 +        pos = next;
 +      }
-+      padbuf[last_sm + 2] = 0;
-+      padbuf[last_sm + 3] = 0;
-+      memset (&padbuf[off], 0, SWIFT_ROS2_UDP_PAD_THRESHOLD - off);
++      if (pad_sm + DDSI_RTPS_SUBMESSAGE_HEADER_SIZE <= SWIFT_ROS2_UDP_PAD_THRESHOLD)
++      {
++        const uint16_t otn = (uint16_t) (SWIFT_ROS2_UDP_PAD_THRESHOLD - pad_sm - DDSI_RTPS_SUBMESSAGE_HEADER_SIZE);
++        padbuf[pad_sm] = DDSI_RTPS_SMID_PAD;
++        padbuf[pad_sm + 1] = (DDSRT_ENDIAN == DDSRT_LITTLE_ENDIAN) ? 1 : 0;
++        memcpy (&padbuf[pad_sm + 2], &otn, sizeof (otn));
++      }
 +      pad_iov.iov_base = padbuf;
 +      pad_iov.iov_len = SWIFT_ROS2_UDP_PAD_THRESHOLD;
 +      msg.msg_iov = &pad_iov;
