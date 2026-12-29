@@ -1,4 +1,5 @@
 import Foundation
+import SwiftROS2TestSupport
 
 @testable import SwiftROS2Transport
 
@@ -83,7 +84,7 @@ final class MockRclService: RclServiceHandle, @unchecked Sendable {
     private let lock = NSLock()
     private var destroyed = false
     /// Responses recorded by MockRclClient.sendResponse, in send order.
-    private(set) var responsesSent: [(requestId: [UInt8], data: Data)] = []
+    @Locked private(set) var responsesSent: [(requestId: [UInt8], data: Data)] = []
 
     init(
         node: any RclNodeHandle, serviceName: String, srvTypeName: String, qos: TransportQoS,
@@ -131,7 +132,7 @@ final class MockRclServiceClient: RclClientHandle, @unchecked Sendable {
     private var nextSeq: Int64 = 0
     /// Requests recorded by MockRclClient.sendRequest, in send order; the
     /// element index + 1 is the sequence number that was returned.
-    private(set) var sentRequests: [Data] = []
+    @Locked private(set) var sentRequests: [Data] = []
 
     init(
         node: any RclNodeHandle, serviceName: String, srvTypeName: String, qos: TransportQoS,
@@ -179,14 +180,14 @@ final class MockRclActionServer: RclActionServerHandle, @unchecked Sendable {
     private let lock = NSLock()
     private var destroyed = false
     /// Responses recorded by the three send calls, in send order, tagged by role.
-    private(set) var goalResponsesSent: [(requestId: [UInt8], data: Data)] = []
-    private(set) var cancelResponsesSent: [(requestId: [UInt8], data: Data)] = []
-    private(set) var resultResponsesSent: [(requestId: [UInt8], data: Data)] = []
-    private(set) var feedbackPublished: [Data] = []
-    private(set) var statusPublishCount = 0
-    private(set) var acceptedGoals: [(goalId: [UInt8], stampSec: Int32, stampNanosec: UInt32)] = []
-    private(set) var goalStateUpdates: [(goalId: [UInt8], event: RclGoalEvent)] = []
-    private(set) var notifyGoalDoneCount = 0
+    @Locked private(set) var goalResponsesSent: [(requestId: [UInt8], data: Data)] = []
+    @Locked private(set) var cancelResponsesSent: [(requestId: [UInt8], data: Data)] = []
+    @Locked private(set) var resultResponsesSent: [(requestId: [UInt8], data: Data)] = []
+    @Locked private(set) var feedbackPublished: [Data] = []
+    @Locked private(set) var statusPublishCount = 0
+    @Locked private(set) var acceptedGoals: [(goalId: [UInt8], stampSec: Int32, stampNanosec: UInt32)] = []
+    @Locked private(set) var goalStateUpdates: [(goalId: [UInt8], event: RclGoalEvent)] = []
+    @Locked private(set) var notifyGoalDoneCount = 0
 
     init(
         node: any RclNodeHandle, actionName: String, actionTypeName: String, qos: TransportQoS,
@@ -265,9 +266,9 @@ final class MockRclActionClient: RclActionClientHandle, @unchecked Sendable {
     private var nextSeq: Int64 = 0
     /// Requests recorded by the three send calls, in send order, tagged by
     /// role; the recorded sequence number is what the send returned.
-    private(set) var goalRequestsSent: [(seq: Int64, data: Data)] = []
-    private(set) var cancelRequestsSent: [(seq: Int64, data: Data)] = []
-    private(set) var resultRequestsSent: [(seq: Int64, data: Data)] = []
+    @Locked private(set) var goalRequestsSent: [(seq: Int64, data: Data)] = []
+    @Locked private(set) var cancelRequestsSent: [(seq: Int64, data: Data)] = []
+    @Locked private(set) var resultRequestsSent: [(seq: Int64, data: Data)] = []
 
     init(
         node: any RclNodeHandle, actionName: String, actionTypeName: String, qos: TransportQoS,
@@ -342,38 +343,38 @@ final class MockRclClient: RclClientProtocol, @unchecked Sendable {
 
     var isAvailable = true
 
-    private(set) var contextCreated = false
-    private(set) var contextDestroyed = false
-    private(set) var lastDomainId: Int32 = -1
-    private(set) var lastTransportType: TransportType?
-    private(set) var lastUnicastPeerAddresses: [String] = []
-    private(set) var lastNetworkInterface: String?
+    @Locked private(set) var contextCreated = false
+    @Locked private(set) var contextDestroyed = false
+    @Locked private(set) var lastDomainId: Int32 = -1
+    @Locked private(set) var lastTransportType: TransportType? = nil
+    @Locked private(set) var lastUnicastPeerAddresses: [String] = []
+    @Locked private(set) var lastNetworkInterface: String? = nil
     /// Records the zenoh router locator passed to createContext (wrapped in Optional
     /// to distinguish "called with nil" from "never called").
-    private(set) var recordedZenohLocator: String??
-    private(set) var nodesCreated: [(name: String, namespace: String)] = []
+    @Locked private(set) var recordedZenohLocator: String?? = nil
+    @Locked private(set) var nodesCreated: [(name: String, namespace: String)] = []
     /// Handles returned by createNode, in creation order — lets tests assert
     /// entity-to-node attachment by identity.
-    private(set) var nodeHandles: [MockRclNode] = []
-    private(set) var nodesDestroyed: [(name: String, namespace: String)] = []
-    private(set) var publishersCreated: [(topic: String, typeName: String)] = []
+    @Locked private(set) var nodeHandles: [MockRclNode] = []
+    @Locked private(set) var nodesDestroyed: [(name: String, namespace: String)] = []
+    @Locked private(set) var publishersCreated: [(topic: String, typeName: String)] = []
     /// Publisher handles returned by createPublisher, in creation order — lets
     /// tests assert entity-to-node attachment by identity (mirrors subscriptionsCreated).
-    private(set) var publisherHandles: [MockRclPublisher] = []
-    private(set) var publishedPayloads: [Data] = []
-    private(set) var subscriptionsCreated: [MockRclSubscription] = []
-    private(set) var subscriptionsDestroyed: [(topic: String, typeName: String)] = []
-    private(set) var servicesCreated: [MockRclService] = []
-    private(set) var servicesDestroyed: [(serviceName: String, srvTypeName: String)] = []
-    private(set) var serviceClientsCreated: [MockRclServiceClient] = []
-    private(set) var serviceClientsDestroyed: [(serviceName: String, srvTypeName: String)] = []
-    private(set) var actionServersCreated: [MockRclActionServer] = []
-    private(set) var actionServersDestroyed: [(actionName: String, actionTypeName: String)] = []
-    private(set) var actionClientsCreated: [MockRclActionClient] = []
-    private(set) var actionClientsDestroyed: [(actionName: String, actionTypeName: String)] = []
+    @Locked private(set) var publisherHandles: [MockRclPublisher] = []
+    @Locked private(set) var publishedPayloads: [Data] = []
+    @Locked private(set) var subscriptionsCreated: [MockRclSubscription] = []
+    @Locked private(set) var subscriptionsDestroyed: [(topic: String, typeName: String)] = []
+    @Locked private(set) var servicesCreated: [MockRclService] = []
+    @Locked private(set) var servicesDestroyed: [(serviceName: String, srvTypeName: String)] = []
+    @Locked private(set) var serviceClientsCreated: [MockRclServiceClient] = []
+    @Locked private(set) var serviceClientsDestroyed: [(serviceName: String, srvTypeName: String)] = []
+    @Locked private(set) var actionServersCreated: [MockRclActionServer] = []
+    @Locked private(set) var actionServersDestroyed: [(actionName: String, actionTypeName: String)] = []
+    @Locked private(set) var actionClientsCreated: [MockRclActionClient] = []
+    @Locked private(set) var actionClientsDestroyed: [(actionName: String, actionTypeName: String)] = []
     /// Teardown order log: "subscription:<topic>" / "service:<name>" /
     /// "client:<name>" / "node:<name>" / "context".
-    private(set) var teardownEvents: [String] = []
+    @Locked private(set) var teardownEvents: [String] = []
 
     var createPublisherShouldThrow: TransportError?
     var createSubscriptionShouldThrow: TransportError?
@@ -410,20 +411,20 @@ final class MockRclClient: RclClientProtocol, @unchecked Sendable {
     /// What `graphSubscriptions(node:)` returns.
     var graphSubscriptionRecords: [RclGraphEndpointRecord] = []
     /// The node of each `graphSubscriptions(node:)` call, in call order.
-    private(set) var graphSubscriptionQueryNodes: [MockRclNode] = []
+    @Locked private(set) var graphSubscriptionQueryNodes: [MockRclNode] = []
     /// What `graphServiceServers(node:)` returns.
     var graphServers: [GraphServiceServer] = []
     /// Thrown by `graphServiceServers(node:)` instead of returning `graphServers`.
     var graphServiceServersShouldThrow: (any Error)?
     /// The node of each `graphServiceServers(node:)` call, in call order.
-    private(set) var graphServiceQueryNodes: [MockRclNode] = []
+    @Locked private(set) var graphServiceQueryNodes: [MockRclNode] = []
     /// Thrown by `graphPublishers(node:)` instead of returning `graphRecords`.
     var graphPublishersShouldThrow: (any Error)?
     /// Test hook: runs inside `graphPublishers(node:)` before it returns — lets
     /// tests hold a snapshot open while the session closes.
     var onGraphPublishers: (() -> Void)?
     /// The node of each `graphPublishers(node:)` call, in call order.
-    private(set) var graphQueryNodes: [MockRclNode] = []
+    @Locked private(set) var graphQueryNodes: [MockRclNode] = []
 
     func createContext(
         domainId: Int32, transportType: TransportType, unicastPeerAddresses: [String],
