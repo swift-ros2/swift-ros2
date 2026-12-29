@@ -32,6 +32,16 @@ import XCTest
         override func setUp() async throws {
             host = try Host()
             try XCTSkipUnless(host.environment["ROS2_HOST_SERVICES"] == "1", "Run check.sh with ROS2_HOST_SERVICES=1")
+        }
+
+        /// Makes the node of a test. A test calls it once it knows that it runs, so that a
+        /// test that skips makes no participant: one that lives a few milliseconds can leave
+        /// the CycloneDDS domain, which the next test's participant joins, without the
+        /// endpoints of a Fast DDS node. Its discovery readers were the ones to ask that
+        /// node for its discovery data, and those of a later participant start at the end of
+        /// the first heartbeat (CycloneDDS 11). The next test then waited 10 s for the node's
+        /// service in vain, in one run of four.
+        private func start() async throws {
             context = try await host.makeContext()
             node = try await context.createNode(name: "server", namespace: "/hs/swift")
         }
@@ -98,6 +108,7 @@ import XCTest
         /// here cannot answer the host's RMW, it does not run the request either: read in
         /// the other mapping, every field of it would be 16 bytes off.
         func testAServiceIsCalled() async throws {
+            try await start()
             let served = Box<[Int64]>([])
             let service = try await node.createService(AddTwoIntsSrv.self, name: "/hs/swift/add") { request in
                 served.append(request.a)
@@ -136,6 +147,7 @@ import XCTest
         /// reply for the reader that the request names.
         func testTheFirstRequestOfANewClient() async throws {
             try skipUnlessTheHostIsAnswered()
+            try await start()
             let count = (Int64(host.environment["ROS2_HOST_FIRST_CALLS"] ?? "") ?? 100) / 2
             let service = try await node.createService(AddTwoIntsSrv.self, name: "/hs/swift/add") { request in
                 .init(sum: request.a + request.b)
@@ -154,6 +166,7 @@ import XCTest
         /// each of which names the request or the reader beside its data.
         func testALargeRequestIsServedWithALargeReply() async throws {
             try skipUnlessTheHostIsAnswered()
+            try await start()
             try XCTSkipIf(host.distro == .humble, "Humble has no type_description_interfaces")
             let (asked, answered) = (600_000, 1_000_000)
             let reply = Self.letters(answered)
@@ -176,6 +189,7 @@ import XCTest
         /// two topics.
         func testAnActionGoalIsServed() async throws {
             try skipUnlessTheHostIsAnswered()
+            try await start()
             let server = try await node.createActionServer(
                 FibonacciAction.self, name: "/hs/swift/fibonacci", handler: Fibonacci())
             defer { _ = server }
@@ -187,6 +201,7 @@ import XCTest
         /// A goal cancelled while it runs.
         func testAServedActionGoalIsCancelled() async throws {
             try skipUnlessTheHostIsAnswered()
+            try await start()
             let server = try await node.createActionServer(
                 FibonacciAction.self, name: "/hs/swift/fibonacci", handler: Fibonacci())
             defer { _ = server }
