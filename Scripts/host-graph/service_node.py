@@ -16,6 +16,9 @@ calls come back in another order than the requests went out.
 - /hs/map          nav_msgs/srv/GetMap                a grid of 1000 x 1000 cells (1 MB)
 - /hs/set_map      nav_msgs/srv/SetMap                success when every cell is the one sent
 - /hs/fibonacci    example_interfaces/action/Fibonacci  one number every 50 ms, can be cancelled
+- /hs/count_small  example_interfaces/srv/AddTwoInts  how many geometry_msgs/msg/Vector3 arrived on
+                                                      /hs/small_best_effort (a = 0) or on
+                                                      /hs/small_reliable (a = 1)
 
 HostServerTests serves /hs/swift/add, /hs/swift/echo and the action /hs/swift/fibonacci,
 and has this node call them through services of its own, all of them
@@ -46,9 +49,11 @@ from rclpy.action import ActionClient, ActionServer, CancelResponse
 from rclpy.callback_groups import ReentrantCallbackGroup
 from rclpy.executors import MultiThreadedExecutor
 from rclpy.node import Node
+from rclpy.qos import QoSProfile, ReliabilityPolicy
 
 from example_interfaces.action import Fibonacci
 from example_interfaces.srv import AddTwoInts
+from geometry_msgs.msg import Vector3
 from nav_msgs.srv import GetMap, GetPlan, SetMap
 from sensor_msgs.srv import SetCameraInfo
 from std_srvs.srv import SetBool
@@ -126,6 +131,28 @@ def fibonacci(goal):
         time.sleep(0.05)
     goal.succeed()
     return Fibonacci.Result(sequence=sequence)
+
+
+class SmallMessages:
+    """Counts messages of a type of fixed size. A reader of Fast DDS makes room for exactly
+    that size and refuses a sample with a larger payload."""
+
+    def __init__(self, node, group):
+        self.counts = [0, 0]
+        topics = (("small_best_effort", ReliabilityPolicy.BEST_EFFORT), ("small_reliable", ReliabilityPolicy.RELIABLE))
+        self.subscriptions = [
+            node.create_subscription(
+                Vector3, topic, lambda _, i=i: self.count(i), QoSProfile(depth=200, reliability=reliability))
+            for i, (topic, reliability) in enumerate(topics)
+        ]
+        node.create_service(AddTwoInts, "count_small", self.answer, callback_group=group)
+
+    def count(self, index):  # one callback at a time: the node's default callback group
+        self.counts[index] += 1
+
+    def answer(self, request, response):
+        response.sum = self.counts[request.a]
+        return response
 
 
 NO_SERVER = -2
@@ -228,6 +255,7 @@ def main():
     node = Node("service_node", namespace="/hs")
     group = ReentrantCallbackGroup()
     caller = Caller(node, group)  # noqa: F841 (kept alive with the node)
+    small = SmallMessages(node, group)  # noqa: F841
     node.create_service(AddTwoInts, "add", add, callback_group=group)
     node.create_service(SetBool, "set_bool", set_bool, callback_group=group)
     node.create_service(GetPlan, "plan", plan, callback_group=group)
