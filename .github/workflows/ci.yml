@@ -716,8 +716,20 @@ jobs:
           ls "$CYCLONEDDS_DIR/include/dds/dds.h"
           ls "$CYCLONEDDS_DIR/lib/ddsc.lib"
           ls "$CYCLONEDDS_DIR/bin/ddsc.dll"
+      # SwiftPM 6.4.2 touches a resource bundle by copying its files onto themselves, which fails
+      # when another process has one of them open (swiftlang/swift-build#1962, fixed after 6.4.2).
+      # Only that failure is retried, once.
       - name: Build
-        run: swift build
+        run: |
+          $log = Join-Path $env:RUNNER_TEMP 'build.log'
+          swift build 2>&1 | Tee-Object -FilePath $log
+          $status = $LASTEXITCODE
+          if ($status -ne 0 -and (Select-String -Path $log -SimpleMatch -Quiet 'being used by another process')) {
+            Write-Host '::warning::swift build found a file of a resource bundle in use; retrying once (swiftlang/swift-build#1962)'
+            swift build
+            $status = $LASTEXITCODE
+          }
+          exit $status
       - name: Test
         run: swift test --parallel
 
