@@ -92,20 +92,6 @@ final class DDSReplyMappingTests: XCTestCase {
         try server.close()
     }
 
-    /// The server's request reader is the one that asks a writer for what it sent before
-    /// it was known; the client's reply reader is not.
-    func testOnlyTheRequestReaderOfAServerTakesRequests() async throws {
-        let (client, server, _) = try await makeServer(relating: true)
-        let session = DDSTransportSession(client: client)
-        try await session.open(config: .ddsMulticast(domainId: 0))
-        let caller = try session.createServiceClient(
-            name: "/other", serviceTypeName: "std_srvs/srv/Trigger", requestTypeHash: nil, responseTypeHash: nil,
-            qos: .sensorData)
-        XCTAssertEqual(client.topicsOfRequestReaders(), ["rq/echoRequest"])
-        try caller.close()
-        try server.close()
-    }
-
     /// A client on rmw_cyclonedds_cpp is answered with its header as before, also by a
     /// server that can send a related sample identity.
     func testACycloneDDSClientIsAnsweredWithItsHeader() async throws {

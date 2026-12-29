@@ -1029,7 +1029,6 @@ static bridge_dds_reader_t* create_raw_reader(
     const char* type_name,
     const bridge_qos_config_t* qos,
     const char* user_data,
-    bool takes_requests,
     dds_bridge_data_callback_t callback,
     dds_bridge_identity_callback_t identity_callback,
     void* context
@@ -1044,7 +1043,7 @@ bridge_dds_reader_t* dds_bridge_create_raw_reader(
     dds_bridge_data_callback_t callback,
     void* context
 ) {
-    return create_raw_reader(session, topic_name, type_name, qos, user_data, false, callback, NULL, context);
+    return create_raw_reader(session, topic_name, type_name, qos, user_data, callback, NULL, context);
 }
 
 bridge_dds_reader_t* dds_bridge_create_raw_reader_with_identity(
@@ -1053,12 +1052,10 @@ bridge_dds_reader_t* dds_bridge_create_raw_reader_with_identity(
     const char* type_name,
     const bridge_qos_config_t* qos,
     const char* user_data,
-    bool takes_requests,
     dds_bridge_identity_callback_t callback,
     void* context
 ) {
-    return create_raw_reader(
-        session, topic_name, type_name, qos, user_data, takes_requests, NULL, callback, context);
+    return create_raw_reader(session, topic_name, type_name, qos, user_data, NULL, callback, context);
 }
 
 
@@ -1068,7 +1065,6 @@ static bridge_dds_reader_t* create_raw_reader(
     const char* type_name,
     const bridge_qos_config_t* qos,
     const char* user_data,
-    bool takes_requests,
     dds_bridge_data_callback_t callback,
     dds_bridge_identity_callback_t identity_callback,
     void* context
@@ -1181,13 +1177,12 @@ static bridge_dds_reader_t* create_raw_reader(
     }
 
 #ifdef DDSI_PROP_READER_RETRIEVE_UNSEEN_SAMPLES
-    // A request that arrived before its writer's discovery data: see takes_requests.
-    // The property stays in this process (dds_qset_prop does not propagate it).
-    if (takes_requests) {
+    // A request or a reply written before this reader was in step with its writer: see
+    // dds_bridge_create_raw_reader_with_identity. The property stays in this process
+    // (dds_qset_prop does not propagate it).
+    if (identity_callback) {
         dds_qset_prop(reader_qos, DDSI_PROP_READER_RETRIEVE_UNSEEN_SAMPLES, "true");
     }
-#else
-    (void)takes_requests;
 #endif
 
     // Create listener with the bridge reader as the arg pointer, then install

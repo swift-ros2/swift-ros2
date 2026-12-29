@@ -562,18 +562,17 @@ package final class DDSClient: DDSClientProtocol {
         typeName: String,
         qos: DDSBridgeQoSConfig,
         userData: String?,
-        takesRequests: Bool,
         identityHandler: @escaping @Sendable (Data, UInt64, DDSSampleInfo) -> Void
     ) throws -> any DDSReaderHandle {
         try createRawReader(
             topicName: topicName, typeName: typeName, qos: qos, userData: userData,
-            kind: .identity(takesRequests: takesRequests), handler: identityHandler)
+            kind: .identity, handler: identityHandler)
     }
 
     /// Which callback a reader's samples go to.
     private enum ReaderKind {
         case plain
-        case identity(takesRequests: Bool)
+        case identity
     }
 
     private func createRawReader(
@@ -623,10 +622,9 @@ package final class DDSClient: DDSClientProtocol {
         func create(
             _ topicCStr: UnsafePointer<CChar>, _ typeCStr: UnsafePointer<CChar>, _ userDataCStr: UnsafePointer<CChar>?
         ) -> OpaquePointer? {
-            if case .identity(let takesRequests) = kind {
+            if case .identity = kind {
                 return dds_bridge_create_raw_reader_with_identity(
-                    s, topicCStr, typeCStr, &cQos, userDataCStr, takesRequests, ddsReaderIdentityCallbackBridge,
-                    contextPtr)
+                    s, topicCStr, typeCStr, &cQos, userDataCStr, ddsReaderIdentityCallbackBridge, contextPtr)
             }
             return dds_bridge_create_raw_reader(
                 s, topicCStr, typeCStr, &cQos, userDataCStr, ddsReaderCallbackBridge, contextPtr)

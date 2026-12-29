@@ -458,6 +458,10 @@ jobs:
             testAnActionGoalIsServed testAServedActionGoalIsCancelled; do
             grep -q "$test' passed" "$log" || { echo "::error::$test did not pass on the fork's CycloneDDS"; failed=1; }
           done
+          # A client that starts while the node still holds replies for one that was killed.
+          ROS2_HOST_SERVICES=1 timeout -k 10 300 Scripts/host-graph/check.sh rmw_fastrtps_cpp \
+            Scripts/host-graph/killed-client.sh 2 swift test --skip-build --scratch-path "$RUNNER_TEMP/fork-build" \
+            || { echo "::error::the first call after a killed client got no answer on the fork's CycloneDDS"; failed=1; }
           exit $failed
       # The same on the CycloneDDS of the default Apple binaries: the release that
       # Scripts/build-ros2-xcframework.sh builds (keep the tag below in step with it), with
@@ -501,6 +505,9 @@ jobs:
             testAnActionGoalIsServed testAServedActionGoalIsCancelled; do
             grep -q "$test' passed" "$log" || { echo "::error::$test did not pass on the patched CycloneDDS 11"; failed=1; }
           done
+          ROS2_HOST_SERVICES=1 timeout -k 10 300 Scripts/host-graph/check.sh rmw_fastrtps_cpp \
+            Scripts/host-graph/killed-client.sh 2 swift test --skip-build --scratch-path "$RUNNER_TEMP/cyclonedds-11-swift" \
+            || { echo "::error::the first call after a killed client got no answer on the patched CycloneDDS 11"; failed=1; }
           exit $failed
 
   # A Linux host without CycloneDDS, like the Swift Package Index builders: the

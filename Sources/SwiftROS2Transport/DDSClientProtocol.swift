@@ -341,16 +341,16 @@ package protocol DDSClientProtocol: AnyObject {
     /// pairs with each other this way. The default passes an empty `DDSSampleInfo` for
     /// every sample.
     ///
-    /// - Parameter takesRequests: `true` for the reader of a server's requests. A client
-    ///   of `rmw_fastrtps_cpp` may send its first request before this side knows the
-    ///   client's writer; the reader then asks the writer for it once it does, where the
-    ///   CycloneDDS can (the one with swift-ros2's patch).
+    /// Where the CycloneDDS can (the one with swift-ros2's patch), such a reader asks a
+    /// newly matched writer for the samples it still keeps for this reader: a request that
+    /// a client of `rmw_fastrtps_cpp` sent before this side knew the client's writer, and
+    /// a reply that a server on `rmw_fastrtps_cpp` announced, in a heartbeat, ahead of the
+    /// reply itself. A plain volatile reader starts after that heartbeat and loses both.
     func createRawReader(
         topicName: String,
         typeName: String,
         qos: DDSBridgeQoSConfig,
         userData: String?,
-        takesRequests: Bool,
         identityHandler: @escaping @Sendable (Data, UInt64, DDSSampleInfo) -> Void
     ) throws -> any DDSReaderHandle
 
@@ -408,7 +408,6 @@ extension DDSClientProtocol {
         typeName: String,
         qos: DDSBridgeQoSConfig,
         userData: String?,
-        takesRequests: Bool,
         identityHandler: @escaping @Sendable (Data, UInt64, DDSSampleInfo) -> Void
     ) throws -> any DDSReaderHandle {
         try createRawReader(topicName: topicName, typeName: typeName, qos: qos, userData: userData) {

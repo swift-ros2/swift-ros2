@@ -89,7 +89,7 @@ extension DDSTransportSession {
             do {
                 let r = try client.createRawReader(
                     topicName: topic, typeName: type, qos: qosCfg,
-                    userData: userData, takesRequests: true, identityHandler: { data, _, info in handler(data, info) }
+                    userData: userData, identityHandler: { data, _, info in handler(data, info) }
                 )
                 createdReaders.append(r)
                 return r
@@ -256,7 +256,7 @@ extension DDSTransportSession {
         ) throws -> any DDSReaderHandle {
             do {
                 let r = try client.createRawReader(
-                    topicName: topic, typeName: type, qos: cfg, userData: userData, takesRequests: false,
+                    topicName: topic, typeName: type, qos: cfg, userData: userData,
                     identityHandler: { data, _, info in handler(data, info) }
                 )
                 createdReaders.append(r)

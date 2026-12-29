@@ -199,18 +199,10 @@ final class MockDDSClient: DDSClientProtocol, @unchecked Sendable {
     private var matchedReaders: [String: [DDSDiscoveredEndpoint]] = [:]
     private var lastSequenceNumbers: [String: Int64] = [:]
     private var identityHandlers: [(topic: String, handler: (Data, UInt64, DDSSampleInfo) -> Void)] = []
-    private var requestReaderTopics: [String] = []
     private var writesRelatedIdentityValue = false
     private var relatedWrites: [(topic: String, related: DDSSampleIdentity?, queries: Int)] = []
     private var subscriptionQueries: [String: Int] = [:]
     private var hiddenQueries: [String: Int] = [:]
-
-    /// The topics of the readers created with `takesRequests`.
-    func topicsOfRequestReaders() -> [String] {
-        lock.lock()
-        defer { lock.unlock() }
-        return requestReaderTopics
-    }
 
     /// Makes `matchedSubscriptions(writer:)` list no reader the next `queries` times it is
     /// asked for a writer on `topic`: a reader that the writer has not matched yet.
@@ -298,7 +290,7 @@ final class MockDDSClient: DDSClientProtocol, @unchecked Sendable {
 
     func createRawReader(
         topicName: String, typeName: String,
-        qos: DDSBridgeQoSConfig, userData: String?, takesRequests: Bool,
+        qos: DDSBridgeQoSConfig, userData: String?,
         identityHandler: @escaping @Sendable (Data, UInt64, DDSSampleInfo) -> Void
     ) throws -> any DDSReaderHandle {
         // Also a plain reader, so `deliver(toTopic:)` reaches it with nothing beside
@@ -308,7 +300,6 @@ final class MockDDSClient: DDSClientProtocol, @unchecked Sendable {
         }
         lock.lock()
         defer { lock.unlock() }
-        if takesRequests { requestReaderTopics.append(topicName) }
         identityHandlers.append((topicName, identityHandler))
         return reader
     }

@@ -414,11 +414,11 @@ final class DDSGraphTrackingClient: DDSClientProtocol {
     func discoverySnapshot() throws -> DDSDiscoverySnapshot { try base.discoverySnapshot() }
 
     func createRawReader(
-        topicName: String, typeName: String, qos: DDSBridgeQoSConfig, userData: String?, takesRequests: Bool,
+        topicName: String, typeName: String, qos: DDSBridgeQoSConfig, userData: String?,
         identityHandler: @escaping @Sendable (Data, UInt64, DDSSampleInfo) -> Void
     ) throws -> any DDSReaderHandle {
         let reader = try base.createRawReader(
-            topicName: topicName, typeName: typeName, qos: qos, userData: userData, takesRequests: takesRequests,
+            topicName: topicName, typeName: typeName, qos: qos, userData: userData,
             identityHandler: identityHandler)
         DDSParticipantGraph.currentScope?.add(reader: reader)
         return reader

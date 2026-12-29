@@ -350,23 +350,25 @@ typedef void (*dds_bridge_identity_callback_t)(
 /// number and related sample identity: the reader of a service's requests or replies.
 /// Everything else is the same.
 ///
-/// @param takes_requests true for the reader of a server's requests. A client of
-///        rmw_fastrtps_cpp sends its first request as soon as its side has matched this
-///        reader, which can be before this side has processed the discovery data of
-///        the client's writer. CycloneDDS drops such a sample on arrival, and a volatile
-///        reader then starts at the end of that writer's first heartbeat, so the request
-///        is lost. With true the reader asks a newly matched writer for the samples it
-///        still keeps for this reader, as a transient-local reader does; a Fast DDS
-///        writer answers with the request, and with a gap for what it wrote before it
-///        matched the reader. Only a CycloneDDS with swift-ros2's patch can ask
-///        (DDSI_PROP_READER_RETRIEVE_UNSEEN_SAMPLES); on any other the flag does nothing.
+/// Such a reader asks a newly matched writer for the samples it still keeps for this
+/// reader, as a transient-local reader does, where a volatile reader starts at the end of
+/// the writer's first heartbeat and loses what was written before:
+/// - a request: a client of rmw_fastrtps_cpp sends its first request as soon as its side
+///   has matched the reader, which can be before this side has processed the discovery
+///   data of the client's writer, and CycloneDDS drops such a sample on arrival;
+/// - a reply: a writer of rmw_fastrtps_cpp that still keeps older replies (those of a
+///   client that ended without a word stay until its lease is over) sends this reader a
+///   gap and a heartbeat ahead of the reply, and that heartbeat already counts the reply.
+/// A Fast DDS writer answers with the sample, and with a gap for what it wrote before it
+/// matched the reader. Only a CycloneDDS with swift-ros2's patch can ask
+/// (DDSI_PROP_READER_RETRIEVE_UNSEEN_SAMPLES); on any other the reader is a plain
+/// volatile one.
 bridge_dds_reader_t* dds_bridge_create_raw_reader_with_identity(
     bridge_dds_session_t* session,
     const char* topic_name,
     const char* type_name,
     const bridge_qos_config_t* qos,
     const char* user_data,
-    bool takes_requests,
     dds_bridge_identity_callback_t callback,
     void* context
 );

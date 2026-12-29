@@ -162,6 +162,16 @@ import XCTest
                         let sum = try await client.call(.init(a: 7, b: round), timeout: .seconds(3)).sum
                         XCTAssertEqual(sum, 7 + round)
                     }
+                    // For Scripts/host-graph/killed-client.sh: the process ends in the middle of
+                    // its calls without a word to anyone, as a killed one does.
+                    #if !os(Windows)
+                        if let calls = host.environment["ROS2_HOST_ENDS_AFTER_CALLS"].flatMap(Int64.init),
+                            round + 1 == calls
+                        {
+                            FileHandle.standardError.write(Data("ended without a word after \(calls) calls\n".utf8))
+                            _exit(0)
+                        }
+                    #endif
                 } catch ServiceError.timeout {
                     lost.append(round)
                 }

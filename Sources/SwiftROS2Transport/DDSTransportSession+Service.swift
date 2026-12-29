@@ -71,7 +71,6 @@ extension DDSTransportSession {
                 typeName: names.requestTypeName,
                 qos: cfg,
                 userData: requestUserData,
-                takesRequests: true,
                 identityHandler: { [weak server] data, _, info in
                     server?.handleIncomingRequest(data: data, info: info)
                 }
@@ -137,7 +136,6 @@ extension DDSTransportSession {
                 typeName: names.replyTypeName,
                 qos: cfg,
                 userData: replyUserData,
-                takesRequests: false,
                 identityHandler: { [weak serviceClient] data, _, info in
                     serviceClient?.handleIncomingReply(data: data, info: info)
                 }
