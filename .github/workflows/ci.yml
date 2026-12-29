@@ -459,6 +459,49 @@ jobs:
             grep -q "$test' passed" "$log" || { echo "::error::$test did not pass on the fork's CycloneDDS"; failed=1; }
           done
           exit $failed
+      # The same on the CycloneDDS of the default Apple binaries: the release that
+      # Scripts/build-ros2-xcframework.sh builds (keep the tag below in step with it), with
+      # the patches of Scripts/ros2/patches/cyclonedds applied as that script applies them. A
+      # patch that no longer applies fails here, and so does one that no longer does its work.
+      - name: Serve and call rmw_fastrtps_cpp on the patched CycloneDDS 11
+        if: matrix.ros_distro == 'lyrical'
+        run: |
+          set -euo pipefail
+          apt-get install -y -qq ninja-build > /dev/null
+          set +u; source "/opt/ros/$ROS_DISTRO/setup.bash"; set -u
+          src="$RUNNER_TEMP/cyclonedds-11-src"
+          patched="$RUNNER_TEMP/cyclonedds-11"
+          mkdir -p "$src"
+          curl -fsSL --retry 5 --retry-all-errors --retry-delay 5 --connect-timeout 30 \
+            https://github.com/eclipse-cyclonedds/cyclonedds/archive/refs/tags/11.0.1.tar.gz \
+            | tar xz -C "$src" --strip-components=1
+          for patch in Scripts/ros2/patches/cyclonedds/*.patch; do
+            echo "applying $patch"
+            git -C "$src" apply "$PWD/$patch"
+          done
+          grep -q DDSI_SERDATA_HAS_RELATED_SAMPLE_IDENTITY "$src/src/core/ddsi/include/dds/ddsi/ddsi_serdata.h" \
+            || { echo "::error::the sample-identity patch left no mark in ddsi_serdata.h"; exit 1; }
+          cmake -G Ninja -S "$src" -B "$RUNNER_TEMP/cyclonedds-11-build" -DCMAKE_C_COMPILER=clang \
+            -DCMAKE_BUILD_TYPE=RelWithDebInfo -DCMAKE_INSTALL_PREFIX="$patched" -DBUILD_IDLC=OFF -DBUILD_DDSPERF=OFF \
+            -DBUILD_EXAMPLES=OFF -DBUILD_TESTING=OFF -DENABLE_SSL=OFF -DENABLE_SECURITY=OFF -DENABLE_SHM=OFF \
+            -DENABLE_LTO=OFF > "$RUNNER_TEMP/cyclonedds-11-cmake.log" || { cat "$RUNNER_TEMP/cyclonedds-11-cmake.log"; exit 1; }
+          cmake --build "$RUNNER_TEMP/cyclonedds-11-build" --target install > "$RUNNER_TEMP/cyclonedds-11-build.log" \
+            || { tail -50 "$RUNNER_TEMP/cyclonedds-11-build.log"; exit 1; }
+          export PKG_CONFIG_PATH="$patched/lib/pkgconfig"
+          export LD_LIBRARY_PATH="$patched/lib:${LD_LIBRARY_PATH:-}"
+          bash Scripts/swiftpm-retry.sh swift build --build-tests --scratch-path "$RUNNER_TEMP/cyclonedds-11-swift"
+          log="$RUNNER_TEMP/cyclonedds-11-rmw_fastrtps_cpp.log"
+          ROS2_HOST_SERVICES=1 timeout -k 10 300 Scripts/host-graph/check.sh rmw_fastrtps_cpp \
+            swift test --skip-build --scratch-path "$RUNNER_TEMP/cyclonedds-11-swift" \
+            --filter 'HostServiceTests|HostServerTests' 2>&1 | tee "$log" || true
+          failed=0
+          for test in testCallsAtOnceGetTheirOwnAnswers testTwoClientsOfOneService testTheFirstCallOfANewClient \
+            testTheFirstCallOfANewParticipant testALargeReplyAndALargeRequest testAnActionGoal testAnActionGoalIsCancelled \
+            testAServiceIsCalled testTheFirstRequestOfANewClient testALargeRequestIsServedWithALargeReply \
+            testAnActionGoalIsServed testAServedActionGoalIsCancelled; do
+            grep -q "$test' passed" "$log" || { echo "::error::$test did not pass on the patched CycloneDDS 11"; failed=1; }
+          done
+          exit $failed
 
   # A Linux host without CycloneDDS, like the Swift Package Index builders: the
   # manifest finds no CycloneDDS.pc and builds the Zenoh-only graph instead of
