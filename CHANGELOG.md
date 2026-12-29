@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [3.6.0-rc.1] - 2026-12-29
+
+Release candidate for 3.6.0, a minor release: over wire DDS, services and actions cross to and from nodes on `rmw_fastrtps_cpp`, the default RMW of ROS 2, and small messages of fixed size reach them from Apple platforms. No public declaration changes. The release workflow builds all four xcframeworks for this tag, because the CycloneDDS in `CCycloneDDS` and in `CRos2` changes. Until `Package.swift` points at the new assets, Apple builds keep the CycloneDDS of the earlier ones: there a client calls a Fast DDS server without the CycloneDDS changes below, a server does not answer a Fast DDS client, and small messages are still lost.
+
 ### Added
 
 - **Services and actions cross to `rmw_fastrtps_cpp` over wire DDS.** The two DDS RMWs say in different places which request a reply answers: `rmw_cyclonedds_cpp` in a 16-byte header in front of the data, `rmw_fastrtps_cpp` beside the data, as the related sample identity of DDS-RPC in a sample's inline QoS. swift-ros2 spoke the header only, so a Fast DDS server refused a request by its size, dropped it, or read it with every field 16 bytes off, and a Fast DDS client's request was read the same way.
