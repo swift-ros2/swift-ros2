@@ -38,7 +38,9 @@ package protocol TransportSession: AnyObject, Sendable {
         qos: TransportQoS
     ) throws -> any TransportPublisher
 
-    /// Create a subscriber for a topic
+    /// Create a subscriber for a topic. `handler` gets a message's CDR bytes and its source
+    /// timestamp: when the sender published it, in nanoseconds since the Unix epoch, or 0 when it
+    /// did not say.
     func createSubscriber(
         topic: String,
         typeName: String,

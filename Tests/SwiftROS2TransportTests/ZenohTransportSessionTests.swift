@@ -352,6 +352,23 @@ final class ZenohTransportSessionTests: XCTestCase {
         XCTAssertEqual(bytes.value, Data([0x01, 0x02]))
     }
 
+    /// The time comes from the publisher's attachment, 0 where it has none that can be read.
+    func testTheSourceTimestampIsTheOneInTheAttachment() async throws {
+        let (session, client) = try await openSession(wireMode: .jazzy)
+        let times = Box<[UInt64]>([])
+        _ = try session.createSubscriber(
+            topic: "/ios/imu", typeName: "sensor_msgs/msg/Imu", typeHash: "RIHS01_abc", qos: .sensorData
+        ) { times.value.append($1) }
+        let attachment = ZenohWireCodec(distro: .jazzy).buildAttachment(
+            seq: 7, tsNsec: 1_767_225_600_123_456_789, gid: Array(1...16))
+        for attachment in [attachment, nil, Data(), attachment.dropLast()] {
+            client.deliver(
+                sample: ZenohSample(keyExpr: "ignored", payload: Data([0x01]), attachment: attachment),
+                toKeyExpr: client.subscriptions[0].key)
+        }
+        XCTAssertEqual(times.value, [1_767_225_600_123_456_789, 0, 0, 0])
+    }
+
     // MARK: - createSubscriber: Lyrical buffer endpoints
 
     private let lyricalCloudKey =

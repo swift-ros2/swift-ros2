@@ -13,13 +13,25 @@ public struct ROS2RawMessage: Sendable {
     /// cached messages a transient-local subscription gets on wire Zenoh carry the time they
     /// were delivered.
     public let receivedAt: ContinuousClock.Instant
+    /// When the sender published the message, in nanoseconds since the Unix epoch by the clock of
+    /// the sender's machine, or nil when it did not say. It is what `rmw` calls the source
+    /// timestamp and rosbag2 records as the send time. Messages that a network held back arrive
+    /// together but keep the distances they were sent at, and a cached message keeps the time it
+    /// was first sent.
+    public let sourceTimestamp: UInt64?
     /// The distribution whose schemas ``decode(as:)`` reads: the context's.
     public let distro: ROS2Distro
 
-    /// Creates a message, for example in an app's tests.
+    /// Creates a message without a source timestamp, for example in an app's tests.
     public init(data: Data, receivedAt: ContinuousClock.Instant, distro: ROS2Distro) {
+        self.init(data: data, receivedAt: receivedAt, sourceTimestamp: nil, distro: distro)
+    }
+
+    /// Creates a message, for example one read from a recording.
+    public init(data: Data, receivedAt: ContinuousClock.Instant, sourceTimestamp: UInt64?, distro: ROS2Distro) {
         self.data = data
         self.receivedAt = receivedAt
+        self.sourceTimestamp = sourceTimestamp
         self.distro = distro
     }
 
@@ -69,13 +81,17 @@ public final class ROS2RawSubscription: @unchecked Sendable, NodeEntity {
         try? subscriber?.close()
     }
 
-    // Internal: called by the transport with each payload, on its receive thread.
-    func receivePayload(_ data: Data) {
+    // Internal: called by the transport with each payload and its source timestamp (0 for none),
+    // on its receive thread.
+    func receivePayload(_ data: Data, sourceTimestamp: UInt64) {
         let receivedAt = ContinuousClock.now
         lock.lock()
         let handler = handler
         lock.unlock()
-        handler?(ROS2RawMessage(data: data, receivedAt: receivedAt, distro: distro))
+        handler?(
+            ROS2RawMessage(
+                data: data, receivedAt: receivedAt, sourceTimestamp: sourceTimestamp == 0 ? nil : sourceTimestamp,
+                distro: distro))
     }
 
     func setTransportSubscriber(_ subscriber: any TransportSubscriber) {

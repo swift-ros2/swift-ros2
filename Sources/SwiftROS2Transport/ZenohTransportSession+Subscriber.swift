@@ -51,9 +51,10 @@ extension ZenohTransportSession {
             domainId: config.domainId, name: topic, ddsTypeName: TypeNameConverter.toDDSTypeName(typeName),
             typeHash: anyHash ? "*" : typeHash)
 
+        // rmw_zenoh sends the source timestamp in the attachment, live and from a cache.
         let onSample: (ZenohSample) -> Void = { sample in
-            let timestampNs = UInt64(Date().timeIntervalSince1970 * 1_000_000_000)
-            handler(sample.payload, timestampNs)
+            let fields = sample.attachment.flatMap { ZenohAttachmentFields($0) }
+            handler(sample.payload, fields.map { UInt64(clamping: $0.tsNsec) } ?? 0)
         }
 
         // A transient-local subscription also fetches what the publishers' caches
