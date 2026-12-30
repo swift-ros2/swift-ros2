@@ -34,7 +34,8 @@ for round in $(seq "$rounds"); do
     failed=1
   fi
   ROS2_HOST_FIRST_CALLS=1 "$@" --filter "$test" > "$work/next" 2>&1
-  if grep -q "testTheFirstCallOfANewClient' passed" "$work/next"; then
+  # XCTest prints 'Class.test' on Linux and '-[Module.Class test]' on macOS.
+  if grep -qE "testTheFirstCallOfANewClient\]?' passed" "$work/next"; then
     echo "round $round: the first call after a killed client was answered"
   else
     cat "$work/next"
