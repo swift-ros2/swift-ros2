@@ -323,6 +323,62 @@ import XCTest
             XCTAssertEqual(feedback.value.last, feedback.value.last.map { Array(result.sequence.prefix($0.count)) })
         }
 
+        /// Calls and goals as a tool reads them that takes part in neither: the event topics of a
+        /// service and of an action's service, and the feedback of an action, by the names and
+        /// types of the graph. The types are no `package/msg/Name`.
+        func testEventsAndFeedbackArriveAsRawMessages() async throws {
+            func subscribe(to topic: String, _ typeName: String) async throws -> Box<[ROS2RawMessage]> {
+                let received = Box<[ROS2RawMessage]>([])
+                await eventually {
+                    (try? await self.context.graph().topics.contains { $0.name == topic }) ?? false
+                }
+                let listed = try await context.graph().topics.filter { $0.name == topic }
+                XCTAssertEqual(listed.map(\.typeName), [typeName])
+                _ = try await node.createRawSubscription(topic: topic, typeName: typeName, qos: .default) {
+                    received.append($0)
+                }
+                return received
+            }
+            /// What the events tell of: 1 is a request a server received, 2 a response it sent.
+            func kinds(_ events: Box<[ROS2RawMessage]>) -> Set<UInt8> {
+                Set(events.value.map { $0.data[$0.data.startIndex + 4] })
+            }
+            let events = try await subscribe(to: "/hs/set_bool/_service_event", "std_srvs/srv/SetBool_Event")
+            let feedback = try await subscribe(
+                to: "/hs/fibonacci/_action/feedback", "example_interfaces/action/Fibonacci_FeedbackMessage")
+
+            // The client is matched before the call; the subscription may not be yet.
+            let (setBool, type) = try await describedClient("/hs/set_bool", "std_srvs/srv/SetBool")
+            let request = try type.request.encode(["data": .bool(true)])
+            for _ in 0..<20 where kinds(events).count < 2 {
+                _ = try await setBool.call(request, timeout: .seconds(10))
+                await eventually(timeout: 0.5) { kinds(events).count == 2 }
+            }
+            XCTAssertEqual(kinds(events), [1, 2])
+            XCTAssertNotNil(events.value.first?.sourceTimestamp)
+
+            let action = try await node.createActionClient(FibonacciAction.self, name: "/hs/fibonacci")
+            try await action.waitForActionServer(timeout: .seconds(10))
+            let goal = try await action.sendGoal(.init(order: 8))
+            _ = try await goal.result(timeout: .seconds(20))
+            await waitUntil("no feedback arrived") { !feedback.value.isEmpty }
+            // The encapsulation header, the goal's id, then the feedback.
+            let first = try XCTUnwrap(feedback.value.first)
+            let goalId = withUnsafeBytes(of: goal.goalId.uuid) { Array($0) }
+            XCTAssertEqual(Array(first.data.dropFirst(4).prefix(16)), goalId)
+
+            // The rclpy of Humble and Jazzy has no introspection of an action.
+            if host.distro == .humble || host.distro == .jazzy { return }
+            let goals = try await subscribe(
+                to: "/hs/fibonacci/_action/send_goal/_service_event",
+                "example_interfaces/action/Fibonacci_SendGoal_Event")
+            for _ in 0..<20 where kinds(goals).count < 2 {
+                _ = try await action.sendGoal(.init(order: 1)).result(timeout: .seconds(20))
+                await eventually(timeout: 0.5) { kinds(goals).count == 2 }
+            }
+            XCTAssertEqual(kinds(goals), [1, 2])
+        }
+
         /// Messages of a fixed size below 128 bytes, written at once: the last ones leave in a
         /// datagram that ends with them. The CycloneDDS of the Apple binaries fills a datagram
         /// up to 128 bytes, and a reader of rmw_fastrtps_cpp refuses a message of a fixed-size

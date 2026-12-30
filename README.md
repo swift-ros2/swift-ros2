@@ -122,7 +122,7 @@ let log = try await node.createRawSubscription(
 }
 ```
 
-The handler must not block: on wire Zenoh about 3 s can cost the session. There is no stream, no `.latestOnly` and no decoding here; `message.decode(as: Imu.self)` decodes on the caller's thread, with the schema of the context's distribution. Without a `typeHash:` the subscription takes every version of the type. On DDS a subscription that asks for more than a publisher offers gets nothing, silently, so take the QoS from [`graph()`](#graph). The names of the types come from there too.
+The handler must not block: on wire Zenoh about 3 s can cost the session. There is no stream, no `.latestOnly` and no decoding here; `message.decode(as: Imu.self)` decodes on the caller's thread, with the schema of the context's distribution. Without a `typeHash:` the subscription takes every version of the type. On DDS a subscription that asks for more than a publisher offers gets nothing, silently, so take the QoS from [`graph()`](#graph). The names of the types come from there too, also for the topics beside services and actions: `/set_bool/_service_event` with `std_srvs/srv/SetBool_Event` where a node has service introspection on, and `/fibonacci/_action/feedback` with `example_interfaces/action/Fibonacci_FeedbackMessage`.
 
 ### Graph
 

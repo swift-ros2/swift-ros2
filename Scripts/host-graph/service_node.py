@@ -20,6 +20,9 @@ calls come back in another order than the requests went out.
                                                       /hs/small_best_effort (a = 0) or on
                                                       /hs/small_reliable (a = 1)
 
+/hs/set_bool and, where rclpy can (from Kilted on), /hs/fibonacci have service introspection on:
+what a client asks and gets is published on <service>/_service_event too.
+
 HostServerTests serves /hs/swift/add, /hs/swift/echo and the action /hs/swift/fibonacci,
 and has this node call them through services of its own, all of them
 example_interfaces/srv/AddTwoInts. The sum is the outcome; NO_SERVER when the server did
@@ -49,7 +52,7 @@ from rclpy.action import ActionClient, ActionServer, CancelResponse
 from rclpy.callback_groups import ReentrantCallbackGroup
 from rclpy.executors import MultiThreadedExecutor
 from rclpy.node import Node
-from rclpy.qos import QoSProfile, ReliabilityPolicy
+from rclpy.qos import QoSProfile, ReliabilityPolicy, qos_profile_system_default
 
 from example_interfaces.action import Fibonacci
 from example_interfaces.srv import AddTwoInts
@@ -62,6 +65,11 @@ try:
     from type_description_interfaces.srv import GetTypeDescription
 except ImportError:  # Humble
     GetTypeDescription = None
+
+try:
+    from rclpy.service_introspection import ServiceIntrospectionState
+except ImportError:  # Humble
+    ServiceIntrospectionState = None
 
 MAP_SIDE = 1000
 
@@ -250,6 +258,13 @@ class Caller:
         return result.result.sequence[-1]
 
 
+def introspect(node, server):
+    """Publishes the server's calls with their contents, where this rclpy can."""
+    if ServiceIntrospectionState is not None and hasattr(server, "configure_introspection"):
+        server.configure_introspection(
+            node.get_clock(), qos_profile_system_default, ServiceIntrospectionState.CONTENTS)
+
+
 def main():
     rclpy.init()
     node = Node("service_node", namespace="/hs")
@@ -257,15 +272,15 @@ def main():
     caller = Caller(node, group)  # noqa: F841 (kept alive with the node)
     small = SmallMessages(node, group)  # noqa: F841
     node.create_service(AddTwoInts, "add", add, callback_group=group)
-    node.create_service(SetBool, "set_bool", set_bool, callback_group=group)
+    introspect(node, node.create_service(SetBool, "set_bool", set_bool, callback_group=group))
     node.create_service(GetPlan, "plan", plan, callback_group=group)
     node.create_service(SetCameraInfo, "camera_info", camera_info, callback_group=group)
     node.create_service(GetMap, "map", get_map, callback_group=group)
     node.create_service(SetMap, "set_map", set_map, callback_group=group)
-    ActionServer(
+    introspect(node, ActionServer(
         node, Fibonacci, "fibonacci", fibonacci, callback_group=group,
         cancel_callback=lambda _: CancelResponse.ACCEPT,
-    )
+    ))
     executor = MultiThreadedExecutor(num_threads=16)
     executor.add_node(node)
     print("service node ready", flush=True)

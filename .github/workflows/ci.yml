@@ -411,7 +411,7 @@ jobs:
               testCallsAtOnceGetTheirOwnAnswers testTwoClientsOfOneService testAReplyAfterItsCallTimedOut
               testTheFirstCallOfANewClient testTheFirstCallOfANewParticipant testCallsOfDescribedTypes
               testALargeReplyAndALargeRequest testAnActionGoal testAnActionGoalIsCancelled
-              testAServiceIsCalled testSmallMessagesWrittenAtOnceArrive
+              testAServiceIsCalled testSmallMessagesWrittenAtOnceArrive testEventsAndFeedbackArriveAsRawMessages
             )
             # The node as the client of a server here. This job's CycloneDDS is the one of ROS
             # 2, which cannot put a related sample identity on a reply: over rmw_fastrtps_cpp
