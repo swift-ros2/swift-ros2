@@ -143,6 +143,7 @@ public final class ROS2Subscription<M: CDRDecodable & ROS2MessageType>: @uncheck
         lock.unlock()
         withExtendedLifetime(dropped) {}
         try? sub?.close()
+        membership.end()
     }
 
     /// The number of received messages that could not be decoded as `M` and were dropped.
@@ -260,6 +261,7 @@ public final class ROS2Subscription<M: CDRDecodable & ROS2MessageType>: @uncheck
     }
 
     var nodeEntityKind: NodeEntityKind { .subscription }
+    let membership = EntityMembership()
 
     func closeEntity() throws {
         cancel()

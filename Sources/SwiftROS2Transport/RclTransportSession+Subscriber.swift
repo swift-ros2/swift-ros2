@@ -47,6 +47,7 @@ extension RclTransportSession {
 }
 
 final class RclTransportSubscriber: TransportSubscriber, @unchecked Sendable {
+    let membership = EntityMembership()
     private let client: any RclClientProtocol
     private var handle: (any RclSubscriptionHandle)?
     package let topic: String
@@ -72,6 +73,7 @@ final class RclTransportSubscriber: TransportSubscriber, @unchecked Sendable {
             lock.unlock()
             return
         }
+        defer { membership.end() }
         closed = true
         let h = handle
         handle = nil

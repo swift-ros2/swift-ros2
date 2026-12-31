@@ -69,12 +69,15 @@ public final class ROS2RawClient: @unchecked Sendable, NodeEntity {
     }
 
     var nodeEntityKind: NodeEntityKind { .client }
+    let membership = EntityMembership()
 
     func closeEntity() throws {
         lock.lock()
         let wasClosed = closed
         closed = true
         lock.unlock()
-        if !wasClosed { try? transport.close() }
+        guard !wasClosed else { return }
+        try? transport.close()
+        membership.end()
     }
 }

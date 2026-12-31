@@ -40,6 +40,7 @@ public final class ROS2Service<S: ROS2ServiceType>: @unchecked Sendable, NodeEnt
     }
 
     var nodeEntityKind: NodeEntityKind { .service }
+    let membership = EntityMembership()
 
     func closeEntity() throws {
         lock.lock()
@@ -50,5 +51,6 @@ public final class ROS2Service<S: ROS2ServiceType>: @unchecked Sendable, NodeEnt
         closed = true
         lock.unlock()
         try? transport.close()
+        membership.end()
     }
 }

@@ -106,6 +106,16 @@ extension ZenohTransportSession {
         publishersLock.lock()
         publishers[topic] = publisher
         publishersLock.unlock()
+        publisher.membership.join { [weak self, weak publisher] in
+            if let publisher { self?.removePublisher(publisher, for: topic) }
+        }
+    }
+
+    /// Takes a publisher that has closed off the list, unless a newer one of the topic is there.
+    private func removePublisher(_ publisher: ZenohTransportPublisher, for topic: String) {
+        publishersLock.lock()
+        if publishers[topic] === publisher { publishers[topic] = nil }
+        publishersLock.unlock()
     }
 
     func takeAllPublishers() -> [ZenohTransportPublisher] {
@@ -121,6 +131,7 @@ extension ZenohTransportSession {
 
 /// TransportPublisher using Zenoh
 final class ZenohTransportPublisher: TransportPublisher, @unchecked Sendable {
+    let membership = EntityMembership()
     private var publisher: (any ZenohPublisherHandle)?
     private var livelinessToken: (any ZenohLivelinessTokenHandle)?
     private let codec: ZenohWireCodec
@@ -186,6 +197,7 @@ final class ZenohTransportPublisher: TransportPublisher, @unchecked Sendable {
             lock.unlock()
             return
         }
+        defer { membership.end() }
         closed = true
         let token = livelinessToken
         let p = publisher

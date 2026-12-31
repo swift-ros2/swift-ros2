@@ -207,10 +207,22 @@ package final class RclTransportSession: TransportSession, @unchecked Sendable {
         return ns.hasSuffix("/") ? "\(ns)\(name)" : "\(ns)/\(name)"
     }
 
+    /// Takes an entity that has closed off its list.
+    private func remove<Entity: AnyObject>(
+        _ entity: Entity, from list: ReferenceWritableKeyPath<RclTransportSession, [Entity]>
+    ) {
+        lock.lock()
+        self[keyPath: list].removeAll { $0 === entity }
+        lock.unlock()
+    }
+
     func appendPublisher(_ pub: RclTransportPublisher) {
         lock.lock()
         publishers.append(pub)
         lock.unlock()
+        pub.membership.join { [weak self, weak pub] in
+            if let pub { self?.remove(pub, from: \.publishers) }
+        }
     }
 
     /// Register a created subscriber, re-checking that the session is still
@@ -227,6 +239,9 @@ package final class RclTransportSession: TransportSession, @unchecked Sendable {
         }
         subscribers.append(sub)
         lock.unlock()
+        sub.membership.join { [weak self, weak sub] in
+            if let sub { self?.remove(sub, from: \.subscribers) }
+        }
     }
 
     /// Atomically validate the session is open and a node exists; returns the
@@ -255,6 +270,9 @@ package final class RclTransportSession: TransportSession, @unchecked Sendable {
         }
         serviceServers.append(server)
         lock.unlock()
+        server.membership.join { [weak self, weak server] in
+            if let server { self?.remove(server, from: \.serviceServers) }
+        }
     }
 
     /// Register a created service client, re-checking that the session is
@@ -268,6 +286,9 @@ package final class RclTransportSession: TransportSession, @unchecked Sendable {
         }
         serviceClients.append(serviceClient)
         lock.unlock()
+        serviceClient.membership.join { [weak self, weak serviceClient] in
+            if let serviceClient { self?.remove(serviceClient, from: \.serviceClients) }
+        }
     }
 
     /// Register a created action server, re-checking that the session is
@@ -281,6 +302,9 @@ package final class RclTransportSession: TransportSession, @unchecked Sendable {
         }
         actionServers.append(server)
         lock.unlock()
+        server.membership.join { [weak self, weak server] in
+            if let server { self?.remove(server, from: \.actionServers) }
+        }
     }
 
     /// Register a created action client, re-checking that the session is
@@ -294,6 +318,9 @@ package final class RclTransportSession: TransportSession, @unchecked Sendable {
         }
         actionClients.append(actionClient)
         lock.unlock()
+        actionClient.membership.join { [weak self, weak actionClient] in
+            if let actionClient { self?.remove(actionClient, from: \.actionClients) }
+        }
     }
 }
 

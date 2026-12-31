@@ -79,6 +79,7 @@ public final class ROS2ActionServer<H: ActionServerHandler>: @unchecked Sendable
     }
 
     var nodeEntityKind: NodeEntityKind { .actionServer }
+    let membership = EntityMembership()
 
     func closeEntity() throws {
         stateLock.lock()
@@ -99,6 +100,7 @@ public final class ROS2ActionServer<H: ActionServerHandler>: @unchecked Sendable
             entry.stCont.finish()
         }
         try? transport.close()
+        membership.end()
     }
 
     // MARK: - Internal — handler bag the umbrella plugs into the transport

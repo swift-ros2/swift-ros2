@@ -502,6 +502,16 @@ public final class ROS2Node: @unchecked Sendable {
         lock.lock()
         entities.append(entity)
         lock.unlock()
+        entity.membership.join { [weak self, weak entity] in
+            if let entity { self?.remove(entity) }
+        }
+    }
+
+    /// Takes an entity that has closed off the list.
+    private func remove(_ entity: any NodeEntity) {
+        lock.lock()
+        entities.removeAll { $0 === entity }
+        lock.unlock()
     }
 
     private func takeAllEntities() -> [any NodeEntity] {
@@ -626,7 +636,9 @@ enum NodeEntityKind: CaseIterable {
 }
 
 /// An entity a ``ROS2Node`` owns and closes when the node is destroyed.
-protocol NodeEntity: AnyObject {
+protocol NodeEntity: AnyObject, Sendable {
     var nodeEntityKind: NodeEntityKind { get }
+    /// The entity's place in the node's list; it ends when the app cancels the entity.
+    var membership: EntityMembership { get }
     func closeEntity() throws
 }

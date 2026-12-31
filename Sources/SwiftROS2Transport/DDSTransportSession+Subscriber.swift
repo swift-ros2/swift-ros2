@@ -61,6 +61,9 @@ extension DDSTransportSession {
         lock.lock()
         subscribers.append(subscriber)
         lock.unlock()
+        subscriber.membership.join { [weak self, weak subscriber] in
+            if let subscriber { self?.remove(subscriber, from: \.subscribers) }
+        }
     }
 
     func takeAllSubscribers() -> [DDSTransportSubscriberImpl] {
@@ -75,6 +78,7 @@ extension DDSTransportSession {
 // MARK: - DDS Transport Subscriber
 
 final class DDSTransportSubscriberImpl: TransportSubscriber, @unchecked Sendable {
+    let membership = EntityMembership()
     private let client: any DDSClientProtocol
     private var reader: (any DDSReaderHandle)?
     package let topic: String
@@ -100,6 +104,7 @@ final class DDSTransportSubscriberImpl: TransportSubscriber, @unchecked Sendable
             lock.unlock()
             return
         }
+        defer { membership.end() }
         closed = true
         let r = reader
         reader = nil

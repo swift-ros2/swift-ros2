@@ -325,6 +325,9 @@ extension DDSTransportSession {
         lock.lock()
         actionServers.append(server)
         lock.unlock()
+        server.membership.join { [weak self, weak server] in
+            if let server { self?.remove(server, from: \.actionServers) }
+        }
     }
 
     func takeAllActionServers() -> [DDSTransportActionServerImpl] {
@@ -339,6 +342,9 @@ extension DDSTransportSession {
         lock.lock()
         actionClients.append(cli)
         lock.unlock()
+        cli.membership.join { [weak self, weak cli] in
+            if let cli { self?.remove(cli, from: \.actionClients) }
+        }
     }
 
     func takeAllActionClients() -> [DDSTransportActionClientImpl] {
@@ -366,6 +372,7 @@ extension DDSTransportSession {
 // MARK: - DDS Transport Action Server
 
 final class DDSTransportActionServerImpl: TransportActionServer, @unchecked Sendable {
+    let membership = EntityMembership()
     let client: any DDSClientProtocol
     let name: String
     let names: DDSWireCodec.ActionTopicNames
@@ -533,6 +540,7 @@ final class DDSTransportActionServerImpl: TransportActionServer, @unchecked Send
             lock.unlock()
             return
         }
+        defer { membership.end() }
         closed = true
         let writers: [any DDSWriterHandle] = [
             sendGoalReplyWriter, cancelGoalReplyWriter, getResultReplyWriter,
@@ -563,6 +571,7 @@ final class DDSTransportActionServerImpl: TransportActionServer, @unchecked Send
 // MARK: - DDS Transport Action Client
 
 final class DDSTransportActionClientImpl: TransportActionClient, @unchecked Sendable {
+    let membership = EntityMembership()
     private let client: any DDSClientProtocol
     let name: String
     let names: DDSWireCodec.ActionTopicNames
@@ -826,6 +835,7 @@ final class DDSTransportActionClientImpl: TransportActionClient, @unchecked Send
             lock.unlock()
             return
         }
+        defer { membership.end() }
         closed = true
         let writers: [any DDSWriterHandle] = [
             sendGoalWriter, cancelGoalWriter, getResultWriter,

@@ -352,12 +352,18 @@ extension ZenohTransportSession {
         publishersLock.lock()
         actionServers.append(s)
         publishersLock.unlock()
+        s.membership.join { [weak self, weak s] in
+            if let s { self?.remove(s, from: \.actionServers) }
+        }
     }
 
     func appendActionClient(_ c: ZenohTransportActionClientImpl) {
         publishersLock.lock()
         actionClients.append(c)
         publishersLock.unlock()
+        c.membership.join { [weak self, weak c] in
+            if let c { self?.remove(c, from: \.actionClients) }
+        }
     }
 
     func takeAllActionServers() -> [ZenohTransportActionServerImpl] {
@@ -380,6 +386,7 @@ extension ZenohTransportSession {
 // MARK: - Zenoh Transport Action Server
 
 final class ZenohTransportActionServerImpl: TransportActionServer, @unchecked Sendable {
+    let membership = EntityMembership()
     let client: any ZenohClientProtocol
     let name: String
     let handlers: TransportActionServerHandlers
@@ -508,6 +515,7 @@ final class ZenohTransportActionServerImpl: TransportActionServer, @unchecked Se
             lock.unlock()
             return
         }
+        defer { membership.end() }
         closed = true
         let qs = queryables
         let tokens = livelinessTokens
@@ -572,6 +580,7 @@ final class ZenohActionSampleWriter: @unchecked Sendable {
 // MARK: - Zenoh Transport Action Client
 
 final class ZenohTransportActionClientImpl: TransportActionClient, @unchecked Sendable {
+    let membership = EntityMembership()
     private let client: any ZenohClientProtocol
     let name: String
     let sendGoalKeyExpr: String
@@ -774,6 +783,7 @@ final class ZenohTransportActionClientImpl: TransportActionClient, @unchecked Se
             lock.unlock()
             return
         }
+        defer { membership.end() }
         closed = true
         let fb = feedbackSub
         let st = statusSub

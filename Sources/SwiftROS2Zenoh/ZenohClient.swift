@@ -30,6 +30,7 @@ import SwiftROS2Transport
 /// A declared zenoh-pico publisher. Unlike a bare key expression it reports
 /// whether any subscriber matches it.
 final class ZenohDeclaredPublisher: ZenohPublisherHandle, @unchecked Sendable {
+    fileprivate let membership = EntityMembership()
     private var handle: OpaquePointer?
     private weak var session: ZenohClient?
     private let lock = NSLock()
@@ -98,6 +99,7 @@ final class ZenohDeclaredPublisher: ZenohPublisherHandle, @unchecked Sendable {
         handle = nil
         lock.unlock()
         guard h != nil else { return }
+        defer { membership.end() }
         let result = zenoh_undeclare_publisher(&h)
         if result < 0 {
             throw ZenohError.internalError("Publisher undeclare failed: \(result)")
@@ -113,6 +115,7 @@ final class ZenohDeclaredPublisher: ZenohPublisherHandle, @unchecked Sendable {
 
 /// Represents an active subscription
 class ZenohSubscriber {
+    fileprivate let membership = EntityMembership()
     private var handle: OpaquePointer?
     private weak var session: ZenohClient?
     private var handler: (ZenohSample) -> Void
@@ -145,6 +148,7 @@ class ZenohSubscriber {
         guard let h = taken else {
             throw ZenohError.internalError("Subscriber already closed")
         }
+        defer { membership.end() }
 
         // Release Swift-side resources regardless of the C-side outcome so a
         // failed undeclare does not leak the retained context.
@@ -175,6 +179,7 @@ class ZenohSubscriber {
 
 /// Represents an active liveliness token for ROS 2 discovery
 class LivelinessToken {
+    fileprivate let membership = EntityMembership()
     private var handle: OpaquePointer?
     private weak var session: ZenohClient?
 
@@ -201,6 +206,7 @@ class LivelinessToken {
         }
 
         handle = nil
+        membership.end()
     }
 
     deinit {
@@ -233,6 +239,15 @@ package class ZenohClient: ZenohClientProtocol {
     // Internal access for nested types
     fileprivate var sessionHandle: OpaquePointer? {
         return session
+    }
+
+    /// Takes a resource that has closed off its list.
+    private func remove<Resource: AnyObject>(
+        _ resource: Resource, from list: ReferenceWritableKeyPath<ZenohClient, [Resource]>
+    ) {
+        resourceLock.lock()
+        self[keyPath: list].removeAll { $0 === resource }
+        resourceLock.unlock()
     }
 
     /// Initializes the client; call `open` / `createSession` to connect.
@@ -398,6 +413,9 @@ package class ZenohClient: ZenohClientProtocol {
         resourceLock.lock()
         declaredPublishers.append(publisher)
         resourceLock.unlock()
+        publisher.membership.join { [weak self, weak publisher] in
+            if let publisher { self?.remove(publisher, from: \.declaredPublishers) }
+        }
         return publisher
     }
 
@@ -440,6 +458,9 @@ package class ZenohClient: ZenohClientProtocol {
         resourceLock.lock()
         subscribers.append(subscriber)
         resourceLock.unlock()
+        subscriber.membership.join { [weak self, weak subscriber] in
+            if let subscriber { self?.remove(subscriber, from: \.subscribers) }
+        }
         return subscriber
     }
 
@@ -467,6 +488,9 @@ package class ZenohClient: ZenohClientProtocol {
         resourceLock.lock()
         livelinessTokens.append(token)
         resourceLock.unlock()
+        token.membership.join { [weak self, weak token] in
+            if let token { self?.remove(token, from: \.livelinessTokens) }
+        }
         return token
     }
 
@@ -708,6 +732,7 @@ final class QueryHandleImpl: ZenohQueryHandle, @unchecked Sendable {
 
 /// Represents a declared queryable handle. Mirrors `ZenohSubscriber`.
 package final class ZenohQueryable: ZenohQueryableHandle {
+    fileprivate let membership = EntityMembership()
     private var handle: OpaquePointer?
     private weak var session: ZenohClient?
     private var contextBox: Unmanaged<QueryableContext>?
@@ -737,6 +762,7 @@ package final class ZenohQueryable: ZenohQueryableHandle {
         guard let h = taken else {
             throw ZenohError.internalError("Queryable already closed")
         }
+        defer { membership.end() }
 
         // The undeclare below frees every unanswered query. Take the pointers
         // away from the handles first: this waits for replies in progress and
@@ -898,6 +924,9 @@ extension ZenohClient {
         resourceLock.lock()
         queryables.append(queryable)
         resourceLock.unlock()
+        queryable.membership.join { [weak self, weak queryable] in
+            if let queryable { self?.remove(queryable, from: \.queryables) }
+        }
         return queryable
     }
 

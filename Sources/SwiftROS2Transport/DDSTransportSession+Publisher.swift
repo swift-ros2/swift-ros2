@@ -61,6 +61,16 @@ extension DDSTransportSession {
         lock.lock()
         publishers[topic] = publisher
         lock.unlock()
+        publisher.membership.join { [weak self, weak publisher] in
+            if let publisher { self?.removePublisher(publisher, for: topic) }
+        }
+    }
+
+    /// Takes a publisher that has closed off the list, unless a newer one of the topic is there.
+    private func removePublisher(_ publisher: DDSTransportPublisherImpl, for topic: String) {
+        lock.lock()
+        if publishers[topic] === publisher { publishers[topic] = nil }
+        lock.unlock()
     }
 
     func takeAllPublishers() -> [DDSTransportPublisherImpl] {
@@ -75,6 +85,7 @@ extension DDSTransportSession {
 // MARK: - DDS Transport Publisher
 
 final class DDSTransportPublisherImpl: TransportPublisher, @unchecked Sendable {
+    let membership = EntityMembership()
     private let client: any DDSClientProtocol
     private var writer: (any DDSWriterHandle)?
     package let topic: String
@@ -127,6 +138,7 @@ final class DDSTransportPublisherImpl: TransportPublisher, @unchecked Sendable {
             lock.unlock()
             return
         }
+        defer { membership.end() }
         closed = true
         let w = writer
         writer = nil

@@ -212,6 +212,7 @@ public final class ROS2ActionClient<A: ROS2Action>: @unchecked Sendable, NodeEnt
     }
 
     var nodeEntityKind: NodeEntityKind { .actionClient }
+    let membership = EntityMembership()
 
     func closeEntity() throws {
         lock.lock()
@@ -222,5 +223,6 @@ public final class ROS2ActionClient<A: ROS2Action>: @unchecked Sendable, NodeEnt
         closed = true
         lock.unlock()
         try? transport.close()
+        membership.end()
     }
 }

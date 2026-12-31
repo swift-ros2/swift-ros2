@@ -281,12 +281,18 @@ extension ZenohTransportSession: NodeScopedSession {
         publishersLock.lock()
         serviceServers.append(server)
         publishersLock.unlock()
+        server.membership.join { [weak self, weak server] in
+            if let server { self?.remove(server, from: \.serviceServers) }
+        }
     }
 
     func appendServiceClient(_ serviceClient: ZenohTransportServiceClientImpl) {
         publishersLock.lock()
         serviceClients.append(serviceClient)
         publishersLock.unlock()
+        serviceClient.membership.join { [weak self, weak serviceClient] in
+            if let serviceClient { self?.remove(serviceClient, from: \.serviceClients) }
+        }
     }
 
     func takeAllServiceServers() -> [ZenohTransportServiceServerImpl] {
@@ -309,6 +315,7 @@ extension ZenohTransportSession: NodeScopedSession {
 // MARK: - Zenoh Transport Service Server
 
 final class ZenohTransportServiceServerImpl: TransportService, @unchecked Sendable {
+    let membership = EntityMembership()
     package let name: String
     private let keyExpr: String
     private let codec: ZenohWireCodec
@@ -365,6 +372,7 @@ final class ZenohTransportServiceServerImpl: TransportService, @unchecked Sendab
             lock.unlock()
             return
         }
+        defer { membership.end() }
         closed = true
         let q = queryable
         let token = livelinessToken
@@ -380,6 +388,7 @@ final class ZenohTransportServiceServerImpl: TransportService, @unchecked Sendab
 // MARK: - Zenoh Transport Service Client
 
 final class ZenohTransportServiceClientImpl: TransportClient, @unchecked Sendable {
+    let membership = EntityMembership()
     private let client: any ZenohClientProtocol
     private let codec: ZenohWireCodec
     private let gid: [UInt8]
@@ -511,6 +520,7 @@ final class ZenohTransportServiceClientImpl: TransportClient, @unchecked Sendabl
             lock.unlock()
             return
         }
+        defer { membership.end() }
         closed = true
         let token = livelinessToken
         livelinessToken = nil
