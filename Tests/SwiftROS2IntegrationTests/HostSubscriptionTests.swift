@@ -52,6 +52,7 @@ import XCTest
             let footprints = Box<[ROS2RawMessage]>([])
             let clouds = Box<[ROS2RawMessage]>([])
             let start = ContinuousClock.now
+            let startTime = Date()
             let subscriptions = [
                 try await node.createRawSubscription(topic: "/gt34/image", typeName: "sensor_msgs/msg/Image") {
                     images.append($0)
@@ -72,6 +73,14 @@ import XCTest
             let times = images.value.map(\.receivedAt)
             XCTAssertGreaterThan(try XCTUnwrap(times.first), start)
             XCTAssertGreaterThan(times[2] - times[0], .milliseconds(200))
+            // The host's node runs on this machine or on one with the same time. It published the
+            // cloud when it started, and the images after that.
+            let sent = try images.value.map { try XCTUnwrap($0.sourceTimestamp) }.map(Self.date)
+            let cloudSent = Self.date(try XCTUnwrap(clouds.value.first?.sourceTimestamp))
+            XCTAssertEqual(sent[2].timeIntervalSince(sent[0]), 0.4, accuracy: 0.15)
+            XCTAssertEqual(sent[0].timeIntervalSince(startTime), 0, accuracy: 10)
+            XCTAssertLessThan(cloudSent, startTime)
+            XCTAssertLessThan(cloudSent, sent[0])
             let image = try XCTUnwrap(images.value.first).decode(as: Image.self)
             XCTAssertEqual(image.header.frameId, "camera")
             XCTAssertEqual(image.data.count, 30_000)
@@ -110,6 +119,10 @@ import XCTest
             // rmw_zenoh_cpp warns of every liveliness token it cannot read.
             let log = try String(contentsOfFile: XCTUnwrap(host.environment["ROS2_HOST_NODE_LOG"]), encoding: .utf8)
             XCTAssertFalse(log.contains("liveliness"), log)
+        }
+
+        private static func date(_ nanoseconds: UInt64) -> Date {
+            Date(timeIntervalSince1970: Double(nanoseconds) / 1_000_000_000)
         }
 
         /// What `/gt34/subscribers` says of the subscriptions of `node`.
