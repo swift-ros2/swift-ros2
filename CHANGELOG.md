@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [3.7.0] - 2026-12-30
+
+Minor release: a raw message says when it was sent, beside when it arrived, and the subscriptions that read it are documented and tested for the events of services and the feedback of actions. Additive: no existing public declaration changes. The release carries the four xcframeworks of 3.6.0 unchanged, because nothing they are built from changed; `Package.swift` keeps `CCycloneDDS` and `CRos2` on the 3.6.0-rc.1 assets, `CZenohPico` on the 3.3.0-rc.1 and `CRos2Zenoh` on the 2.3.0 assets.
+
 ### Added
 
 - **The time a message was sent.** `ROS2RawMessage.sourceTimestamp` is when the sender published the message, in nanoseconds since the Unix epoch by the sender's clock: the source timestamp of DDS, and what an `rmw_zenoh_cpp` publisher puts beside each message. It is `nil` when the sender gave none. Messages that a network held back arrive together; with this a recording keeps the distances they were sent at. `receivedAt` is unchanged.
