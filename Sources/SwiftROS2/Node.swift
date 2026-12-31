@@ -188,7 +188,9 @@ public final class ROS2Node: @unchecked Sendable {
     ///
     /// - Parameters:
     ///   - topic: Topic name (can be relative to node namespace)
-    ///   - typeName: The type of the topic's messages, as `package/msg/Name`. With a name of
+    ///   - typeName: The type of the topic's messages as ``ROS2Context/graph()`` names it:
+    ///     `package/msg/Name`, and for the topics beside services and actions
+    ///     `package/srv/Name_Event` and `package/action/Name_FeedbackMessage`. With a name of
     ///     another form nothing arrives.
     ///   - typeHash: The type's hash (`RIHS01_…`), to take only messages of exactly this version
     ///     of the type. Without it the subscription takes every version. Only wire Zenoh tells

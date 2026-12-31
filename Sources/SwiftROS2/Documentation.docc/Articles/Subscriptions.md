@@ -150,6 +150,11 @@ for topic in try await context.graph().topics where topic.name == "/scan" {
   or hand over what you want to keep.
 - ``ROS2RawMessage/decode(as:)`` decodes on the caller's thread, with the schema of the
   context's distribution. Nothing checks that the message is of the type you name.
+- The topics beside services and actions are read the same way, by the names and types the
+  graph has for them. What a service with introspection is asked and answers is on
+  `/set_bool/_service_event`, a `std_srvs/srv/SetBool_Event`. The goals of an action are on
+  `/fibonacci/_action/send_goal/_service_event`, and its feedback is on
+  `/fibonacci/_action/feedback`, an `example_interfaces/action/Fibonacci_FeedbackMessage`.
 - Without a type hash the subscription takes every version of the type. On wire Zenoh from
   Jazzy on, a message's key ends in the hash of its type, and a typed subscription gets
   only the messages with the hash it was compiled with. Pass `typeHash:` to do the same.
