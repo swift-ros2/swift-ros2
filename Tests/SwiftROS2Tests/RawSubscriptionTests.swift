@@ -45,6 +45,17 @@ final class RawSubscriptionTests: XCTestCase {
         XCTAssertTrue(before <= times[0] && times[0] <= times[1] && times[1] <= times[2] && times[2] <= after)
     }
 
+    /// A sender that gives no time is nil, not 1970.
+    func testTheTimeTheSenderGave() async throws {
+        let (node, session) = try await makeNode()
+        let received = Box<[ROS2RawMessage]>([])
+        _ = try await node.createRawSubscription(topic: "a", typeName: "pkg/msg/A") { received.append($0) }
+        let transport = try XCTUnwrap(session.subscribers.last)
+        for time in [1_767_225_600_123_456_789, 0] as [UInt64] { transport.handler(Data([1]), time) }
+        XCTAssertEqual(received.value.map(\.sourceTimestamp), [1_767_225_600_123_456_789, nil])
+        XCTAssertNil(ROS2RawMessage(data: Data(), receivedAt: .now, distro: .jazzy).sourceTimestamp)
+    }
+
     func testDecodesWhatATypedSubscriptionDecodes() async throws {
         let (node, session) = try await makeNode()
         let raw = Box<[ROS2RawMessage]>([])

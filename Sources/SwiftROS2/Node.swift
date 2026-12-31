@@ -211,8 +211,8 @@ public final class ROS2Node: @unchecked Sendable {
         let transportSub = try makeTransportSubscriber(
             topic: fullTopic, typeName: typeName, typeHash: context.distro.supportsTypeHash ? typeHash : nil,
             qos: qos.toTransportQoS(), options: transportOptions
-        ) { [weak subscription] data, _ in
-            subscription?.receivePayload(data)
+        ) { [weak subscription] data, sourceTimestamp in
+            subscription?.receivePayload(data, sourceTimestamp: sourceTimestamp)
         }
         subscription.setTransportSubscriber(transportSub)
         append(subscription)
