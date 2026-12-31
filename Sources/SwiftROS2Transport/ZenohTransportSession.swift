@@ -176,6 +176,17 @@ package final class ZenohTransportSession: TransportSession, @unchecked Sendable
         return (config, ZenohWireCodec(distro: distro))
     }
 
+    // MARK: - Entities
+
+    /// Takes an entity that has closed off its list.
+    func remove<Entity: AnyObject>(
+        _ entity: Entity, from list: ReferenceWritableKeyPath<ZenohTransportSession, [Entity]>
+    ) {
+        publishersLock.lock()
+        self[keyPath: list].removeAll { $0 === entity }
+        publishersLock.unlock()
+    }
+
     // MARK: - Node Identity
 
     /// The node an entity is announced under. Every entity of one node shares its node

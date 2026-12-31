@@ -79,6 +79,7 @@ public final class ROS2RawSubscription: @unchecked Sendable, NodeEntity {
         let subscriber = transportSubscriber
         lock.unlock()
         try? subscriber?.close()
+        membership.end()
     }
 
     // Internal: called by the transport with each payload and its source timestamp (0 for none),
@@ -101,6 +102,7 @@ public final class ROS2RawSubscription: @unchecked Sendable, NodeEntity {
     }
 
     var nodeEntityKind: NodeEntityKind { .subscription }
+    let membership = EntityMembership()
 
     func closeEntity() throws {
         cancel()

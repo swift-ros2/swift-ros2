@@ -70,6 +70,7 @@ public final class ROS2Client<S: ROS2ServiceType>: @unchecked Sendable, NodeEnti
     }
 
     var nodeEntityKind: NodeEntityKind { .client }
+    var membership: EntityMembership { raw.membership }
 
     func closeEntity() throws {
         try raw.closeEntity()

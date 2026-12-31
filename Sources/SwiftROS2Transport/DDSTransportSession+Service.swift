@@ -172,6 +172,9 @@ extension DDSTransportSession {
         lock.lock()
         serviceClients.append(serviceClient)
         lock.unlock()
+        serviceClient.membership.join { [weak self, weak serviceClient] in
+            if let serviceClient { self?.remove(serviceClient, from: \.serviceClients) }
+        }
     }
 
     // MARK: - Internal lock helpers
@@ -180,6 +183,9 @@ extension DDSTransportSession {
         lock.lock()
         serviceServers.append(server)
         lock.unlock()
+        server.membership.join { [weak self, weak server] in
+            if let server { self?.remove(server, from: \.serviceServers) }
+        }
     }
 
     func takeAllServiceServers() -> [DDSTransportServiceServerImpl] {
@@ -202,6 +208,7 @@ extension DDSTransportSession {
 // MARK: - DDS Transport Service Server
 
 final class DDSTransportServiceServerImpl: TransportService, @unchecked Sendable {
+    let membership = EntityMembership()
     private let client: any DDSClientProtocol
     private var replyWriter: (any DDSWriterHandle)?
     private var requestReader: (any DDSReaderHandle)?
@@ -281,6 +288,7 @@ final class DDSTransportServiceServerImpl: TransportService, @unchecked Sendable
             lock.unlock()
             return
         }
+        defer { membership.end() }
         closed = true
         let w = replyWriter
         let r = requestReader
@@ -300,6 +308,7 @@ final class DDSTransportServiceServerImpl: TransportService, @unchecked Sendable
 // MARK: - DDS Transport Service Client
 
 final class DDSTransportServiceClientImpl: TransportClient, @unchecked Sendable {
+    let membership = EntityMembership()
     private let client: any DDSClientProtocol
     private var requestWriter: (any DDSWriterHandle)?
     private var replyReader: (any DDSReaderHandle)?
@@ -379,6 +388,7 @@ final class DDSTransportServiceClientImpl: TransportClient, @unchecked Sendable 
             lock.unlock()
             return
         }
+        defer { membership.end() }
         closed = true
         let w = requestWriter
         let r = replyReader

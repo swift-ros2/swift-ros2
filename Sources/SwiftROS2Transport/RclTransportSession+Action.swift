@@ -131,6 +131,7 @@ extension RclTransportSession {
 // MARK: - RCL Transport Action Server
 
 final class RclTransportActionServer: TransportActionServer, @unchecked Sendable {
+    let membership = EntityMembership()
     private let client: any RclClientProtocol
     private var handle: (any RclActionServerHandle)?
     package let name: String
@@ -278,6 +279,7 @@ final class RclTransportActionServer: TransportActionServer, @unchecked Sendable
             lock.unlock()
             return
         }
+        defer { membership.end() }
         closed = true
         let h = handle
         handle = nil
@@ -420,6 +422,7 @@ extension RclTransportActionServer {
 // MARK: - RCL Transport Action Client
 
 final class RclTransportActionClient: TransportActionClient, @unchecked Sendable {
+    let membership = EntityMembership()
     private let client: any RclClientProtocol
     private var handle: (any RclActionClientHandle)?
     package let name: String
@@ -607,6 +610,7 @@ final class RclTransportActionClient: TransportActionClient, @unchecked Sendable
             lock.unlock()
             return
         }
+        defer { membership.end() }
         closed = true
         let h = handle
         handle = nil

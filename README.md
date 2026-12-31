@@ -256,7 +256,7 @@ Qualifiers:
 
 ### Known limitations
 
-- **One publisher per topic on the wire DDS transports.** On `.ddsUnicast` / `.ddsMulticast` a context accepts one publisher per topic; creating a second one on the same topic throws `TransportError.publisherCreationFailed("Publisher already exists for topic: …")`. Wire Zenoh and the RCL backends allow several publishers on one topic.
+- **One publisher per topic on the wire DDS transports.** On `.ddsUnicast` / `.ddsMulticast` a context accepts one publisher per topic; creating a second one on the same topic throws `TransportError.publisherCreationFailed("Publisher already exists for topic: …")` until the node of the first is destroyed. Wire Zenoh and the RCL backends allow several publishers on one topic.
 - **RCL against a Humble host.** Not supported (see "Supported hosts" above); use the wire transports. For example, an RCL DDS node on a Humble host does not appear in `ros2 node list`, and `ros2 param` cannot find it, while the wire DDS transport's node does.
 - **Types without bundled type support over RCL** throw `TransportError.unsupportedFeature`; see "RCL backend: supported types and hosts" above.
 - **Graph freshness on wire DDS and RCL.** `graph()` and `topicGraph()` read a local discovery cache there. Right after a context opens it can miss remote publishers (and, on wire DDS, name their nodes `_NODE_NAME_UNKNOWN_`) until discovery settles, and a remote publisher that went away without saying so stays listed until its participant's lease expires. See [Topic graph](#topic-graph).

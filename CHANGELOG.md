@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- **What an app cancels is released.** A node, its context's transport session and, on wire Zenoh, the client under it each kept every subscription, service, client, action server and action client ever made through them until the node or the context went away, the cancelled ones included. An app that subscribes and cancels again and again, as one does that shows a topic only while it is on screen, grew by 1.1 to 1.9 KB each time on wire Zenoh (Linux x86_64), and by up to 100 undelivered messages for a cancelled `.stream` subscription nobody had read. Now an entity leaves those lists once its `cancel()` has closed it, and 4,000 subscriptions, services or clients made and cancelled one after the other leave the memory where it was. `ROS2ParameterClient.close()` and `ROS2Node.typeDescription(of:typeHash:fromNode:namespace:timeout:)`, which make clients of their own, release them too. An entity that is still open lives without a reference of the app, as before, and `ROS2Node.destroy()` and `ROS2Context.shutdown()` close it in the same order. No public declaration changes.
+- **On wire DDS a topic is free again once its publisher's node is destroyed.** A context takes one publisher per topic there, and the closed publisher of a destroyed node still counted: a publisher made on that topic afterwards, by another node of the same context, threw `TransportError.publisherCreationFailed("Publisher already exists for topic: …")` until the context was shut down.
+
 ## [3.7.0] - 2026-12-30
 
 Minor release: a raw message says when it was sent, beside when it arrived, and the subscriptions that read it are documented and tested for the events of services and the feedback of actions. Additive: no existing public declaration changes. The release carries the four xcframeworks of 3.6.0 unchanged, because nothing they are built from changed; `Package.swift` keeps `CCycloneDDS` and `CRos2` on the 3.6.0-rc.1 assets, `CZenohPico` on the 3.3.0-rc.1 and `CRos2Zenoh` on the 2.3.0 assets.

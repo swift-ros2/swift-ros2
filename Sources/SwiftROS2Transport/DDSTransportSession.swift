@@ -145,6 +145,15 @@ package final class DDSTransportSession: TransportSession, @unchecked Sendable {
 
     // MARK: - Helpers
 
+    /// Takes an entity that has closed off its list.
+    func remove<Entity: AnyObject>(
+        _ entity: Entity, from list: ReferenceWritableKeyPath<DDSTransportSession, [Entity]>
+    ) {
+        lock.lock()
+        self[keyPath: list].removeAll { $0 === entity }
+        lock.unlock()
+    }
+
     func bridgeQoS(from qos: TransportQoS) -> DDSBridgeQoSConfig {
         TransportQoSMapper.toDDSBridgeQoSConfig(qos)
     }

@@ -122,6 +122,7 @@ public final class ROS2Publisher<M: CDREncodable & ROS2MessageType>: @unchecked 
     }
 
     var nodeEntityKind: NodeEntityKind { .publisher }
+    let membership = EntityMembership()
 
     func closeEntity() throws {
         matchedMonitor.stop()
