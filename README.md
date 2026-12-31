@@ -310,7 +310,7 @@ let package = Package(
     name: "YourApp",
     platforms: [.macOS(.v13), .iOS(.v16)],   // required for a macOS package
     dependencies: [
-        .package(url: "https://github.com/swift-ros2/swift-ros2.git", from: "3.6.0"),
+        .package(url: "https://github.com/swift-ros2/swift-ros2.git", from: "3.7.0"),
         .package(url: "https://github.com/swift-ros2/swift-ros2-common-interfaces.git", from: "1.0.0"),
     ],
     targets: [
@@ -405,7 +405,7 @@ swift-ros2 is split into three packages in the [`swift-ros2`](https://github.com
 swift-ros2 depends on swift-ros2-rosidl only; it never depends on swift-ros2-common-interfaces, so you add that package for the message types you use:
 
 ```swift
-.package(url: "https://github.com/swift-ros2/swift-ros2.git", from: "3.6.0"),
+.package(url: "https://github.com/swift-ros2/swift-ros2.git", from: "3.7.0"),
 .package(url: "https://github.com/swift-ros2/swift-ros2-common-interfaces.git", from: "1.0.0"),
 // target:
 .product(name: "SwiftROS2", package: "swift-ros2"),
@@ -435,7 +435,8 @@ Each release has a [GitHub release](https://github.com/swift-ros2/swift-ros2/rel
 
 | Tag        | Date       | Headline                                                                                              |
 |------------|------------|-------------------------------------------------------------------------------------------------------|
-| **3.6.0**  | 2026-12-29 | **Services and actions with Fast DDS.** Over wire DDS a client calls the services and actions of nodes on `rmw_fastrtps_cpp`, the default RMW of ROS 2, and on Apple platforms a server answers their calls; both were lost or read wrongly before. Small messages of a fixed size (`Bool`, `Vector3`, `Twist`) reach such nodes from Apple platforms. Apple builds get both through the 3.6.0-rc.1 `CCycloneDDS` and `CRos2` assets. On Linux and Windows a server needs a CycloneDDS with the changes of the wire fork to answer a Fast DDS client. No public declaration changes. |
+| **3.7.0**  | 2026-12-30 | **When a message was sent.** `ROS2RawMessage.sourceTimestamp` is the time at which the sender published a message, on wire Zenoh, wire DDS and RCL, so a recording keeps the distances between messages that a network held back and delivered together. `ROS2Node.createRawSubscription` also reads the events of a service and the feedback of an action, which its documentation had excluded. Additive; the binary targets keep their assets. |
+| 3.6.0      | 2026-12-29 | **Services and actions with Fast DDS.** Over wire DDS a client calls the services and actions of nodes on `rmw_fastrtps_cpp`, the default RMW of ROS 2, and on Apple platforms a server answers their calls; both were lost or read wrongly before. Small messages of a fixed size (`Bool`, `Vector3`, `Twist`) reach such nodes from Apple platforms. Apple builds get both through the 3.6.0-rc.1 `CCycloneDDS` and `CRos2` assets. On Linux and Windows a server needs a CycloneDDS with the changes of the wire fork to answer a Fast DDS client. No public declaration changes. |
 | 3.5.0      | 2026-12-26 | **Types an app was not built with.** Every endpoint of `ROS2Context.graph()` carries the hash of its type (from Jazzy on), `ROS2Node.typeDescription` asks a node what a type is, and `ROS2Node.createRawClient` calls a service by the name of its type with serialized bytes. With `SwiftROS2Dynamic` of swift-ros2-rosidl 1.5.0 an app reads any topic and calls any service of a robot. Additive; the binary targets keep their assets. |
 | 3.4.1      | 2026-12-25 | **Refused cancels, and DDS domains that close.** `ActionGoalHandle.cancel()` throws when an rclpy action server refuses the cancel, which it answered as if the goal were canceling. A wire DDS domain on CycloneDDS 0.10 closes without a packet to itself, so where a firewall drops that packet the next session no longer waits forever. Patch; the binary targets keep their assets. |
 | 3.4.0      | 2026-12-25 | **Services, subscriptions and raw messages.** `ROS2Context.graph()` lists the services of a ROS domain and the topics something subscribes to beside the published topics, with the node behind each, on wire Zenoh, wire DDS and RCL. `ROS2Node.createRawSubscription` subscribes to a topic by the name of its type and delivers the serialized bytes, for types an app has no Swift code for. `SubscriptionOptions(historyTimeout:)` lets a subscription wait longer for a large latched message on a slow wire Zenoh link. Android builds need NDK r30. Additive; the binary targets keep their assets. |
